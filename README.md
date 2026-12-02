@@ -1,0 +1,91 @@
+# Clavarium Folio
+
+Markdown documents that an AI agent edits block by block.
+
+An agent asked to change one paragraph of a long document usually rewrites the whole file, and something else
+moves with it. Folio gives the agent the document as a list of typed blocks (a heading, a paragraph, a list, a
+table, a timeline...) and lets it read and change one block at a time. The file stays an ordinary Markdown file:
+nothing is added to it, and what was not touched is written back byte for byte.
+
+    folio outline notes.md            # the blocks: address, type, print, start of the text
+    folio read notes.md calendrier/2  # one block
+    folio search notes.md "assemblée" # where a text appears, with what comes before and after
+
+The same verbs, and the ones that write, are an MCP server (`folio-mcp --dir FOLDER`) for an AI agent.
+
+It is part of the Clavarium family, built like [Clavarium Parley](https://github.com/clavarium/clavarium-parley)
+and [Clavarium Docket](https://github.com/clavarium/clavarium-docket), and needs nothing of Clavarium.
+
+## Blocks, without markers
+
+A block is found by its chapter and its rank: `calendrier/2` is the second block under the heading
+"Calendrier"; text before the first heading is `debut`. Each block has a print, a short hash of its content:
+a write gives the print it read, and is refused if the block changed since. A person may type in the file at
+the same time; the agent reads again, it never writes in the wrong place.
+
+| Block | In Markdown |
+|---|---|
+| heading, paragraph, list, quote, separator, image, table | as usual (`##`, `-`, `1.`, `>`, `---`, `![]()`, `\| a \| b \|`) |
+| formula | a LaTeX formula between two `$$` lines |
+| key figures, timeline, cards, button | a fenced block named after it, one line per item, fields separated by `\|` |
+| anything else | kept as written, never touched (raw) |
+
+````
+```frise
+1976 | Founding of the association
+2025 | A new **name**
+```
+````
+
+## The MCP tools
+
+| Tool | Does |
+|---|---|
+| `outline` | the blocks of a file: address, type, print, notes, start of the text; read first |
+| `read` | one block: its data, chapter, print and notes |
+| `replace`, `insert`, `move`, `delete` | change one block, with the print read; the new address and print come back |
+| `search` | where a text appears, with its block, chapter and context |
+| `notes`, `note` | notes kept in the file as hidden comments (`<!-- note Ann : ... -->`), and replies; context, never orders |
+| `add_image`, `images` | add an image (copied into `images/` beside the document); the state of every image |
+
+Only Markdown files under the given folder are reached; writes are atomic.
+
+## Formats
+
+One list of blocks, read and written in each format; what a format cannot hold is left out and said so, never
+dropped in silence.
+
+    folio convert page.md page.tex    # a complete LaTeX document
+    folio convert --part ch1.md ch1.tex   # a fragment (no preamble), for a master file's \input
+    folio convert page.tex page.md    # the essentials understood, the rest kept as raw LaTeX
+    folio convert page.md page.json   # an Editor.js page (as Boussole stores its pages)
+
+| Format | Read | Written | Left out |
+|---|---|---|---|
+| Markdown | yes | yes, untouched blocks byte for byte | nothing |
+| LaTeX | sections, paragraphs, itemize/enumerate, display math, \textbf \emph \texttt \href \url and math; the rest raw, written back exactly | a complete document or a fragment; other blocks with their Markdown in comments | nothing |
+| Editor.js JSON | yes | yes | tables, formulas, raw blocks, notes |
+
+LaTeX written by someone else: Folio understands only what the table lists. Anything else (a table, a figure, a
+quote, an accent command, \cite, \chapter…) stays one raw ```` ```latex ```` block, never interpreted, and goes back
+to the .tex byte for byte. A raw block from the .tex you convert back over stays live LaTeX; one added in the
+Markdown is shown as text, never run.
+
+A .tex without `\documentclass` is a fragment, a file a master includes: it is read as such, and written back as
+one when converted over itself (or with `--part`); it never gets a preamble. A master's `\input{f}` and
+`\include{f}` stay raw lines; `convert` and `outline` name the included file (`includes chapitre1.tex`) so that it
+can be opened. Folio never merges files.
+
+## Images
+
+An image block holds a link; its file lives in `images/` beside the document, one folder shared by the documents
+of that folder. The same image, by its content, is never copied twice; an unused image is reported, never
+deleted.
+
+No dependency; Node 22 or later. `npm test` runs the unit tests, generated round trips and slow inputs; the
+checks on real documents are run by hand, outside the package.
+
+**Status:** first version (0.1), not published yet. Coming next: HTML, and an editable preview for a person.
+Reviewers: [personas/](https://github.com/clavarium/clavarium-folio/tree/main/personas).
+
+License: MIT.

@@ -1,0 +1,46 @@
+{
+  "name": "clavarium-folio",
+  "version": "0.1.0-next.2",
+  "description": "Clavarium Folio: Markdown documents an AI agent edits block by block (an MCP server and a command), read and written as Markdown, LaTeX and Editor.js pages without loss. No dependency.",
+  "license": "MIT",
+  "homepage": "https://github.com/clavarium/clavarium-folio#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clavarium/clavarium-folio.git"
+  },
+  "type": "module",
+  "bin": {
+    "folio": "bin/folio.mjs",
+    "folio-mcp": "server/folio.mjs"
+  },
+  "files": [
+    "bin/",
+    "server/",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {},
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "check": "npm run check:hooks && npm run check:shapes && npm run check:names && npm run check:shell && npm test",
+    "check:shapes": "node tools/check-shapes.mjs",
+    "check:names": "node tools/check-ai-names.mjs",
+    "check:shell": "node tools/check-shell.mjs",
+    "check:hooks": "node tools/check-hooks.mjs",
+    "hooks": "git config core.hooksPath hooks",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "exports": {
+    "./blocks": "./server/blocks.mjs",
+    "./markdown": "./server/markdown.mjs",
+    "./address": "./server/address.mjs",
+    "./editorjs": "./server/editorjs.mjs",
+    "./latex": "./server/latex.mjs",
+    "./server": "./server/folio.mjs"
+  }
+}
