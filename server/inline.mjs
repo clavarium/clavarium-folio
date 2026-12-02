@@ -16,13 +16,13 @@ const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0'
   Agrave: 'À', Acirc: 'Â', Ccedil: 'Ç', Ocirc: 'Ô', OElig: 'Œ', laquo: '«', raquo: '»', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—',
   hellip: '…', euro: '€', copy: '©', reg: '®', trade: '™', deg: '°', middot: '·', times: '×', bull: '•', shy: '\u00ad', thinsp: '\u2009', nnbsp: '\u202f' };
 const ENTITY = '&(#\\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,15});';
-const unescapeHtml = (s) => s.replace(new RegExp(ENTITY, 'gi'), (all, name) => {
+export const unescapeHtml = (s) => s.replace(new RegExp(ENTITY, 'gi'), (all, name) => {
   if (name[0] !== '#') return Object.hasOwn(NAMED, name) ? NAMED[name] : all;
   const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
   return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : all;
 });
 // a no-break space (1&nbsp;000) goes back as the entity it was on the page
-const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\u00a0/g, '&nbsp;');
+export const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\u00a0/g, '&nbsp;');
 
 /* ---- reading Markdown ---- */
 const PUNCT = /^[!-/:-@[-`{-~]$/; // what a backslash escapes

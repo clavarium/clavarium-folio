@@ -95,7 +95,7 @@ test('cli-missing-args-raw-node-errors: usage errors say what to do, exit 2, and
   r = cli(['nope'], d);
   assert.equal(r.status, 2); assert.match(r.stderr, /no command nope: folio --help/);
   r = cli(['convert', 'a.md', 'a.docx'], d);
-  assert.equal(r.status, 2); assert.match(r.stderr, /convert between \.md, \.tex and \.json/);
+  assert.equal(r.status, 2); assert.match(r.stderr, /convert between \.md, \.tex, \.json and \.html/);
   // a refused operation is 1
   r = cli(['convert', 'missing.md', 'o.tex'], d);
   assert.equal(r.status, 1); assert.equal(r.stderr, 'Not done: no file missing.md.\n');

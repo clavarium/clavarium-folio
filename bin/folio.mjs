@@ -8,7 +8,8 @@ import { extname, dirname, basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verbs, VERSION, readText, writeFile } from '../server/folio.mjs';
 import { parse, serialize, separateLists } from '../server/markdown.mjs';
-import { blockToMarkdown } from '../server/blocks.mjs';
+import { blockToMarkdown, cleanBlock } from '../server/blocks.mjs';
+import { htmlPieces, blockToHtml } from '../server/html.mjs';
 import { fromLatex, toLatex } from '../server/latex.mjs';
 import { fromEditorJs, toEditorJs } from '../server/editorjs.mjs';
 
@@ -19,7 +20,7 @@ const HELP = `folio ${VERSION}: a Markdown file, block by block.
   folio search FILE.md "text"       where a text appears, with its context
   folio notes FILE.md               the notes kept in the file
   folio images FILE.md              its images and the state of their files
-  folio convert IN OUT              between .md, .tex and .json (a Boussole page); says what was left out
+  folio convert IN OUT              between .md, .tex, .json (a Boussole page) and .html; says what was left out
   folio convert --part IN OUT.tex   a .tex fragment (no preamble), for a master file to \input; a .tex that
                                     exists with no \documentclass is written as a fragment again
 
@@ -57,15 +58,34 @@ function settle(doc) {
   if (numbered.length) changed.add('numbered lists side by side (a Markdown reader shows them as one list)');
   return [...changed];
 }
-const READERS = { '.md': (t) => parse(t), '.markdown': (t) => parse(t), '.tex': (t) => fromLatex(t), '.json': (t) => fromEditorJs(t) };
-const WRITERS = { '.md': (d) => ({ text: serialize(d) }), '.markdown': (d) => ({ text: serialize(d) }), '.tex': (d, { part, over }) => { const report = []; return { text: toLatex(d, { report, standalone: !part, over }), changed: report }; },
+// HTML: what is not understood stays raw, as code in a Markdown file (never live HTML there); a heading level Markdown
+// has no chapter for (h1, h5, h6) is moved and said so. Written: the blocks HTML has a form for, in a plain page.
+const fenced = (lang, text) => { const f = '`'.repeat(Math.max(3, ...(text.match(/^\s*`{3,}/gm) ?? []).map((r) => r.trim().length + 1))); return `${f}${lang}\n${text}\n${f}`; };
+const fromHtml = (t) => {
+  const changed = [];
+  const blocks = htmlPieces(t).pieces.map(({ block: b }) => {
+    if (b.type === 'raw') return { type: 'raw', data: { md: fenced('html', b.data.md) }, notes: [] };
+    const level = b.type === 'header' ? Math.max(2, Math.min(4, b.data.level)) : null;
+    if (level && level !== b.data.level) changed.push(`header (level ${b.data.level}, made ${level})`);
+    return { ...b, data: level ? { ...b.data, level } : b.data, notes: [] };
+  });
+  return { blocks, changed };
+};
+const toHtml = (d) => {
+  const skipped = []; const parts = [];
+  for (const b of d.blocks) { const c = b.type === 'raw' ? null : cleanBlock(b); try { if (!c) throw new Error(); parts.push(blockToHtml(c)); } catch { skipped.push(b.type); } }
+  if (d.blocks.some((b) => b.notes?.length)) skipped.push('notes');
+  return { text: `<!DOCTYPE html>\n<html>\n<head><meta charset="utf-8"></head>\n<body>\n${parts.join('\n\n')}\n</body>\n</html>\n`, skipped };
+};
+const READERS = { '.html': fromHtml, '.htm': fromHtml, '.md': (t) => parse(t), '.markdown': (t) => parse(t), '.tex': (t) => fromLatex(t), '.json': (t) => fromEditorJs(t) };
+const WRITERS = { '.html': toHtml, '.htm': toHtml, '.md': (d) => ({ text: serialize(d) }), '.markdown': (d) => ({ text: serialize(d) }), '.tex': (d, { part, over }) => { const report = []; return { text: toLatex(d, { report, standalone: !part, over }), changed: report }; },
   '.json': (d) => { const r = toEditorJs(d); return { text: `${JSON.stringify({ blocks: r.blocks }, null, 2)}\n`, skipped: r.skipped }; } };
 
 /** Converts IN to OUT. `part`: a .tex written as a fragment (no preamble); an OUT .tex that is one already stays one. */
 export function convert(input, output, { part = false } = {}) {
   if (typeof input !== 'string' || typeof output !== 'string' || !input || !output) throw new UsageError('give IN and OUT: folio convert IN OUT');
   const read = READERS[extname(input).toLowerCase()]; const write = WRITERS[extname(output).toLowerCase()];
-  if (!read || !write) throw new UsageError('convert between .md, .tex and .json');
+  if (!read || !write) throw new UsageError('convert between .md, .tex, .json and .html');
   if (!existsSync(input)) throw new Error(`no file ${input}`);
   if (!statSync(input).isFile()) throw new Error(`${input} is not a plain file`);
   if (existsSync(output) && realpathSync(output) === realpathSync(input)) throw new Error('give another file to write');

@@ -1,0 +1,125 @@
+// A file edited block by block from a page (a block editor): one path for the four formats Folio reads.
+//
+//   blocksOf(text, format)                 → { blocks: [{ type, data }], version }
+//   applyBlocks(text, format, list, version) → the new text
+//
+// The page gets the blocks and a version (a short hash of the whole text), and sends back the list it wants: each
+// item is { keep: i } (block i as read, unchanged) or { type, data } (new or changed; { from: i } with it keeps block
+// i's place in the file: its notes, its spacing, its id in a page). THE RULE: a kept block is written back byte for
+// byte from its original text; only changed and new blocks are written by the format; everything that is no block
+// (a LaTeX preamble, \begin{document}, an HTML <head>, a doctype, comments, the spacing between untouched blocks)
+// stays as it is. A list that keeps every block in order gives back the text unchanged, byte for byte.
+//
+// A raw block (what Folio does not understand) is shown read-only: it may be kept, moved or deleted, never made nor
+// changed from a page. New blocks are checked as the AI's writes are (fresh: cleanBlock, the allowlists).
+import { createHash } from 'node:crypto';
+import { parse } from './markdown.mjs';
+import { texPieces, blockToLatex } from './latex.mjs';
+import { fromEditorJs, toEditorJs } from './editorjs.mjs';
+import { htmlPieces, blockToHtml } from './html.mjs';
+import { fresh, textOf, checkImages } from './folio.mjs';
+
+export const FORMATS = ['md', 'tex', 'json', 'html'];
+/** The version of a text: a short hash of all of it. */
+export const versionOf = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 12);
+const plain = (b) => ({ type: b.type, data: b.data });
+
+// The blocks of a text, each knowing where it is: md and json keep their own objects; tex and html their [start, end)
+// in the text, inside the region that holds blocks (the LaTeX document's body, the HTML <body>).
+function read(text, format) {
+  if (format === 'md') return { doc: parse(text) };
+  if (format === 'tex') {
+    const m = /\\begin\{document\}([\s\S]*?)\\end\{document\}/.exec(text);
+    const start = m ? m.index + '\\begin{document}'.length : 0; const end = m ? start + m[1].length : text.length;
+    return { start, end, pieces: texPieces(text.slice(start, end)).map((p) => ({ ...p, start: p.start + start, end: p.end + start })) };
+  }
+  if (format === 'html') return htmlPieces(text);
+  if (format === 'json') {
+    let page; try { page = JSON.parse(text); } catch { page = null; }
+    if (!page || typeof page !== 'object' || !Array.isArray(page.blocks)) throw new Error('this is not the JSON of a page (Editor.js): no list of blocks');
+    // a page's block is typed when Folio takes it whole (its id aside); any other one is raw, kept as it is
+    const blocks = page.blocks.map((b) => { const r = fromEditorJs({ blocks: [b] }); const changed = r.changed.filter((c) => !/^block ids/.test(c)); return r.blocks.length === 1 && !changed.length ? plain(r.blocks[0]) : { type: 'raw', data: { md: JSON.stringify(b) } }; });
+    return { page, blocks };
+  }
+  throw new Error(`the format is one of ${FORMATS.join(', ')}`);
+}
+const listOf = (r) => r.doc?.blocks ?? r.blocks ?? r.pieces.map((p) => p.block);
+
+/** A text → its blocks and its version. */
+export function blocksOf(text, format) {
+  const t = String(text ?? '');
+  return { blocks: listOf(read(t, format)).map(plain), version: versionOf(t) };
+}
+
+/** The list a page sent, checked against the blocks read: [{ keep } | { block, from }]. `opts.root`/`opts.path`: the
+    folder and the file, to check its image files as the AI's writes are (checkImages). */
+function checked(list, blocks, format, opts) {
+  if (!Array.isArray(list)) throw new Error('give the list of blocks');
+  const seen = new Set();
+  const index = (i, what) => {
+    if (!Number.isInteger(i) || i < 0 || i >= blocks.length) throw new Error(`${what} ${i} is not a block of the file (0 to ${blocks.length - 1})`);
+    if (seen.has(i)) throw new Error(`block ${i} is given twice`);
+    seen.add(i); return i;
+  };
+  const out = list.map((item) => {
+    if (item?.keep !== undefined) return { keep: index(item.keep, 'keep') };
+    if (item?.type === 'raw') throw new Error('a raw block is kept as it is: it cannot be made or changed from a page (edit it as text)');
+    // HTML has six heading levels: checked as a level-2 heading, its own level put back
+    const level = format === 'html' && item?.type === 'header' && [1, 2, 3, 4, 5, 6].includes(Number(item.data?.level)) ? Number(item.data.level) : null;
+    const [b] = fresh(level ? { ...item, data: { ...item.data, level: 2 } } : item);
+    if (level) b.data.level = level;
+    return { block: b, from: item.from === undefined ? null : index(item.from, 'from') };
+  });
+  if (opts.root && opts.path) checkImages(opts.root, opts.path, out.filter((x) => x.block).map((x) => x.block));
+  return out;
+}
+
+/** The new text: the blocks of `list`, kept ones byte for byte. Refused when `version` is not the text's (the file
+    changed since the page read it). */
+export function applyBlocks(text, format, list, version, opts = {}) {
+  const t = String(text ?? '');
+  if (version !== versionOf(t)) throw new Error('the file changed since it was read: read it again; nothing was written');
+  const r = read(t, format); const blocks = listOf(r);
+  const items = checked(list, blocks, format, opts);
+  if (format === 'md') {
+    const old = r.doc.blocks;
+    r.doc.blocks = items.map((x) => (x.keep !== undefined ? old[x.keep] : { ...x.block, notes: x.from == null ? [] : old[x.from].notes }));
+    return textOf(r.doc).text;
+  }
+  if (format === 'json') {
+    if (items.every((x, k) => x.keep === k) && items.length === blocks.length) return t;
+    const out = items.map((x) => {
+      if (x.keep !== undefined) return r.page.blocks[x.keep]; // the same object, as it was
+      const [b] = toEditorJs({ blocks: [x.block] }).blocks;
+      if (!b) throw new Error(`a page holds no ${x.block.type} block`);
+      const id = x.from == null ? undefined : r.page.blocks[x.from]?.id;
+      return id === undefined ? b : { id, ...b };
+    });
+    // the page's other fields (time, version…) as they were, its indentation and its last line break too
+    const indent = /^[{[][^\S\n]*\n([ \t]+)/.exec(t)?.[1] ?? (t.trim().includes('\n') ? 2 : 0);
+    return JSON.stringify({ ...r.page, blocks: out }, null, indent) + (/\n$/.test(t) ? '\n' : '');
+  }
+  // tex and html: the text up to the first block, then each block with what was before it in the file (its notes,
+  // its blank lines) or a blank line when it is new, then what followed the last block, to the end of the file
+  const render = format === 'tex' ? (b) => blockToLatex(b) : blockToHtml;
+  const { pieces } = r; const lead = (i) => t.slice(i ? pieces[i - 1].end : r.start, pieces[i].start);
+  // the first block takes the spacing the file had before its first block
+  const edge = pieces.length ? /^\s*/.exec(lead(0))[0] : r.start ? '\n' : '';
+  let out = t.slice(0, r.start); let prev = null;
+  items.forEach((x, k) => {
+    const i = x.keep ?? x.from;
+    let before = i == null ? (k ? '\n\n' : edge) : k || !i ? lead(i) : edge + lead(i).trimStart();
+    // a block that no longer follows the one it followed: a blank line before it, so that it never runs into the one
+    // now before it (two LaTeX paragraphs would become one)
+    // (a block changed in its place, of the same type, keeps its spacing)
+    const inPlace = prev === i - 1 && (x.keep !== undefined || x.block.type === pieces[i].block.type);
+    if (i != null && k && !inPlace && !/\n[^\S\n]*\n/.test(before)) before = `\n\n${before.trimStart()}`;
+    out += before + (x.keep !== undefined ? t.slice(pieces[i].start, pieces[i].end) : render(x.block));
+    prev = i ?? null;
+  });
+  out += t.slice(pieces.length ? pieces.at(-1).end : r.start, r.end) + t.slice(r.end);
+  // the text must read back as the same blocks, in the same places (as the AI's writes are checked)
+  const back = listOf(read(out, format));
+  if (back.length !== items.length || items.some((x, k) => back[k].type !== (x.block ?? pieces[x.keep].block).type)) throw new Error('this list would not read back as written (a block would run into another one); nothing was written');
+  return out;
+}

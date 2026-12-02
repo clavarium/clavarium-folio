@@ -65,6 +65,7 @@ dropped in silence.
 | Markdown | yes | yes, untouched blocks byte for byte | nothing |
 | LaTeX | sections, paragraphs, itemize/enumerate, display math, \textbf \emph \texttt \href \url and math; the rest raw, written back exactly | a complete document or a fragment; other blocks with their Markdown in comments | nothing |
 | Editor.js JSON | yes | yes | tables, formulas, raw blocks, notes |
+| HTML | h1–h6, p, ul/ol, blockquote, img, table, hr, with bold, italic, links; the rest raw | a plain page | key figures, timeline, cards, button, formulas, raw blocks, notes |
 
 LaTeX written by someone else: Folio understands only what the table lists. Anything else (a table, a figure, a
 quote, an accent command, \cite, \chapter…) stays one raw ```` ```latex ```` block, never interpreted, and goes back
@@ -76,6 +77,22 @@ one when converted over itself (or with `--part`); it never gets a preamble. A m
 `\include{f}` stay raw lines; `convert` and `outline` name the included file (`includes chapitre1.tex`) so that it
 can be opened. Folio never merges files.
 
+## Editing from a page
+
+A block editor in a web page edits a .md, .tex, .json (a Boussole page) or .html file through `clavarium-folio/edit`:
+
+    import { blocksOf, applyBlocks } from 'clavarium-folio/edit';
+    const { blocks, version } = blocksOf(text, 'tex');       // [{ type, data }], and a short hash of the text
+    const next = applyBlocks(text, 'tex', [{ keep: 1 }, { type: 'paragraph', data: { text: 'New' }, from: 0 }], version);
+
+The page sends back the list it wants: `{ keep: i }` is block i unchanged, `{ type, data }` a new or changed block
+(`from: i` keeps block i's place: its notes, its spacing, its id in a page). A kept block is written back byte for
+byte; only changed blocks are written by the format; what is no block (a LaTeX preamble, an HTML `<head>`, comments,
+the spacing between untouched blocks) never moves. A raw block is read-only: kept, moved or deleted, never made or
+changed from a page. New blocks are checked as the AI's writes are. A version that is not the text's is refused (the
+file changed since the page read it). In HTML, a script, a style, an `on…` attribute or any tag or attribute not
+listed stays a raw block, never run nor changed; a page wrapped in a `<div>` is one raw block for now.
+
 ## Images
 
 An image block holds a link; its file lives in `images/` beside the document, one folder shared by the documents
@@ -85,7 +102,7 @@ deleted.
 No dependency; Node 22 or later. `npm test` runs the unit tests, generated round trips and slow inputs; the
 checks on real documents are run by hand, outside the package.
 
-**Status:** first version (0.1), not published yet. Coming next: HTML, and an editable preview for a person.
+**Status:** first version (0.1), not published yet. Coming next: the block editor's page in Clavarium.
 Reviewers: [personas/](https://github.com/clavarium/clavarium-folio/tree/main/personas).
 
 License: MIT.

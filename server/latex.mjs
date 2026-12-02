@@ -50,7 +50,7 @@ const SECTION = { 2: 'section', 3: 'subsection', 4: 'subsubsection' };
 // star; braced, it is the plain character.
 const guardStart = (t) => t.replace(/^([[*])/, '{$1}');
 
-function blockToLatex(b, rawLatex, report = null, known = null) {
+export function blockToLatex(b, rawLatex = false, report = null, known = null) {
   const d = b.data;
   // LaTeX read from a .tex, or asked for, or already live in the .tex written over (`known`) is trusted; the math and
   // the raw LaTeX of a Markdown file are not
@@ -155,8 +155,12 @@ const rawLatex = (src) => {
 
 /** Splits a LaTeX body into top-level pieces: environments, display math, folio comments, notes, paragraphs. */
 function chunks(body) {
-  const lines = body.replace(/\r\n?/g, '\n').split('\n'); const out = []; let para = [];
-  const flushPara = () => { if (para.join('').trim()) out.push({ kind: 'para', src: para.join('\n') }); para = []; };
+  const lines = body.replace(/\r\n?/g, '\n').split('\n'); const out = []; let para = []; let paraAt = 0;
+  // where each line starts in `body` as given (its own line endings): a piece knows its [start, end) there, for an
+  // editor that writes back the pieces it did not change byte for byte (edit.mjs)
+  const at = []; let p = 0; for (const [k, part] of body.split(/(\r\n|\r|\n)/).entries()) { if (k % 2 === 0) at.push(p); p += part.length; }
+  const add = (c, a, b) => { b = Math.min(b, lines.length - 1); out.push({ ...c, start: at[a], end: at[b] + lines[b].length }); };
+  const flushPara = () => { if (para.join('').trim()) add({ kind: 'para', src: para.join('\n') }, paraAt, paraAt + para.length - 1); para = []; };
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]; const t = line.trim();
     const folio = t.match(/^% folio:([a-z]+)$/);
@@ -170,19 +174,19 @@ function chunks(body) {
         // its « % folio:end » line is gone (edited by hand): the block stops at the next blank line, kept as raw
         // LaTeX and named; what follows is read as usual, never swallowed
         let e = start; while (e < lines.length && lines[e].trim() !== '' && !opens(lines[e])) e += 1;
-        out.push({ kind: 'raw', src: lines.slice(i, e).join('\n'), why: `a folio:${folio[1]} block with no « % folio:end » line, kept as raw LaTeX` });
+        add({ kind: 'raw', src: lines.slice(i, e).join('\n'), why: `a folio:${folio[1]} block with no « % folio:end » line, kept as raw LaTeX` }, i, e - 1);
         i = e - 1; continue;
       }
-      out.push({ kind: 'folio', type: folio[1], meta, src: lines.slice(i, j + 1).join('\n') });
+      add({ kind: 'folio', type: folio[1], meta, src: lines.slice(i, j + 1).join('\n') }, i, j);
       i = j; continue;
     }
     const note = t.match(/^% (note|réponse) ([^:]*?) : (.*)$/);
-    if (note) { flushPara(); out.push({ kind: 'note', which: note[1], author: note[2], text: note[3] }); continue; }
+    if (note) { flushPara(); add({ kind: 'note', which: note[1], author: note[2], text: note[3] }, i, i); continue; }
     if (t === '') { flushPara(); continue; }
     if (/^%/.test(t) && !para.length) {
       // plain comments between blocks: kept, as raw LaTeX (they go back to the .tex as they were)
       let j = i; while (j + 1 < lines.length && /^%/.test(lines[j + 1].trim()) && !/^% (folio:[a-z]+|note |réponse )/.test(lines[j + 1].trim())) j += 1;
-      out.push({ kind: 'raw', src: lines.slice(i, j + 1).join('\n') }); i = j; continue;
+      add({ kind: 'raw', src: lines.slice(i, j + 1).join('\n') }, i, j); i = j; continue;
     }
     const begin = t.match(/^\\begin\{([a-zA-Z*]+)\}/);
     if (begin && !para.length) {
@@ -192,15 +196,16 @@ function chunks(body) {
         depth -= lines[j].split(`\\end{${name}}`).length - 1;
         if (depth <= 0) break;
       }
-      out.push({ kind: 'env', name, src: lines.slice(i, j + 1).join('\n') }); i = j; continue;
+      add({ kind: 'env', name, src: lines.slice(i, j + 1).join('\n') }, i, j); i = j; continue;
     }
     if ((t === '\\[' || t === '$$') && !para.length) {
       const close = t === '\\[' ? '\\]' : '$$'; let j = i + 1; while (j < lines.length && lines[j].trim() !== close && lines[j].trim() !== '') j += 1;
       // never closed before a blank line (math cannot hold one): raw LaTeX up to there, the rest read as usual
-      if (j >= lines.length || lines[j].trim() !== close) { out.push({ kind: 'raw', src: lines.slice(i, j).join('\n') }); i = j - 1; continue; }
-      out.push({ kind: 'env', name: 'math', tex: lines.slice(i + 1, j).join('\n'), src: lines.slice(i, j + 1).join('\n') }); i = j; continue;
+      if (j >= lines.length || lines[j].trim() !== close) { add({ kind: 'raw', src: lines.slice(i, j).join('\n') }, i, j - 1); i = j - 1; continue; }
+      add({ kind: 'env', name: 'math', tex: lines.slice(i + 1, j).join('\n'), src: lines.slice(i, j + 1).join('\n') }, i, j); i = j; continue;
     }
-    if (/^\\(sub)*section\*?\{/.test(t) && !para.length) { out.push({ kind: 'section', src: line }); continue; }
+    if (/^\\(sub)*section\*?\{/.test(t) && !para.length) { add({ kind: 'section', src: line }, i, i); continue; }
+    if (!para.length) paraAt = i;
     para.push(line);
   }
   flushPara();
@@ -237,6 +242,13 @@ function chunkToBlock(c, lost) {
   }
   return b ?? rawLatex(c.src);
 }
+
+/** A LaTeX body → its blocks, each with its [start, end) in `body` (notes and blank lines are between them). A piece
+    read with something left out (an unsafe link…) is raw here: an editor could not write it back whole. */
+export const texPieces = (body) => chunks(body).filter((c) => c.kind !== 'note').map((c) => {
+  const lost = new Set(); const b = chunkToBlock(c, lost);
+  return { start: c.start, end: c.end, block: lost.size ? rawLatex(c.src) : { type: b.type, data: b.data } };
+});
 
 /** LaTeX → document: a whole document (its preamble set aside, its \title a heading) or a fragment (no
     \documentclass: a file a master includes). What is set aside is named in `skipped`, what is kept in another form

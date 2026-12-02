@@ -207,6 +207,8 @@ export function separateLists(blocks) {
   for (let i = 1; i < blocks.length; i += 1) {
     const a = blocks[i - 1]; const b = blocks[i];
     if (!mark(a) || mark(a) !== mark(b) || (b.notes ?? []).some((n) => !n.after)) continue;
+    // two blocks untouched and side by side in the file already: they stay as written
+    if (kept(a) && kept(b) && b.source.prev === a) continue;
     if (mark(b) === '.') { numbered.push(i); continue; }
     const k = kept(b) && !kept(a) ? i - 1 : i;
     const near = new Set([mark(blocks[k - 1]), mark(blocks[k + 1])]);

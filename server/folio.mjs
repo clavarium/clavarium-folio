@@ -96,6 +96,13 @@ export function writeFile(path, text, { name = basename(path), dir = basename(di
 }
 /** Writes the document, as writeFile does, only if it reads back as written. Returns the document as read back. */
 function save(path, doc) {
+  const { text, back } = textOf(doc);
+  // the file changed since it was read (a person saved it while this write was being made): theirs stays
+  writeFile(path, text, { before: () => { if (!unchanged(path, doc)) throw new Error('the file changed while writing: read it again; nothing was written'); } });
+  return back;
+}
+/** The document's text, checked as a write is (lists kept apart, read back as written): { text, back }. */
+export function textOf(doc) {
   // two lists side by side stay two lists to every reader (another bullet); two numbered ones cannot: refused
   const { numbered } = separateLists(doc.blocks);
   if (numbered.length) { const addr = addresses(doc.blocks); const i = numbered[0]; throw new Error(`the numbered lists ${addr[i - 1]} and ${addr[i]} would be next to each other, and every Markdown reader would show them as one list: join them into one list, or put another block between them; nothing was written`); }
@@ -105,9 +112,7 @@ function save(path, doc) {
   const back = parse(text);
   const same = back.blocks.length === doc.blocks.length && back.blocks.every((b, i) => b.type === doc.blocks[i].type && b.notes.length === doc.blocks[i].notes.length && blockToMarkdown(b) === blockToMarkdown(doc.blocks[i]));
   if (!same) throw new Error('this write would not read back as written: an unclosed code block, comment or HTML block, or the front matter, would take blocks in or come apart; nothing was written');
-  // the file changed since it was read (a person saved it while this write was being made): theirs stays
-  writeFile(path, text, { before: () => { if (!unchanged(path, doc)) throw new Error('the file changed while writing: read it again; nothing was written'); } });
-  return back;
+  return { text, back };
 }
 // A system error on the temporary file of a write, told of the file and its folder (never of the temporary name).
 function unwritable(error, name, dir) {
@@ -274,7 +279,7 @@ const coerced = (one) => {
   }
   return '';
 };
-const fresh = (input) => {
+export const fresh = (input) => {
   const given = Array.isArray(input) ? input : [input];
   if (!given.length) throw new Error('give at least one block');
   return given.map((one) => {
@@ -306,7 +311,7 @@ const fresh = (input) => {
     names a file of the folder, beside the document, that add_image would accept (its type, its bytes, an SVG without a
     script). A path that leaves the folder (absolute, « .. » out of it), or written with %-codes or character
     references, is refused: add_image is the way to bring an image in. */
-function checkImages(root, path, list) {
+export function checkImages(root, path, list) {
   const base = realpathSync(root);
   for (const b of list) {
     if (b.type !== 'image' || external(b.data.chemin)) continue;
