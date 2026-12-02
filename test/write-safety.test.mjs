@@ -97,7 +97,7 @@ test('write-fs-error-raw-temp-name: a folder that cannot be written is named, ne
   try {
     const raw = /folio-[0-9a-f]{16}|EACCES|ENOENT/;
     const para = { type: 'paragraph', data: { text: 'other' } };
-    const cases = [[() => v.replace('d/a.md', 'debut/2', printAt(dir, 'd/a.md', 'debut/2'), para), 'a.md'], [() => v.insert('d/new.md', 'start', undefined, [para]), 'new.md']];
+    const cases = [[() => v.replace('d/a.md', 't/1', printAt(dir, 'd/a.md', 't/1'), para), 'a.md'], [() => v.insert('d/new.md', 'start', undefined, [para]), 'new.md']];
     for (const [call, name] of cases) {
       let message = '';
       try { call(); } catch (e) { message = e.message; }

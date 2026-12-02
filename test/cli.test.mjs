@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { convert, run } from '../bin/folio.mjs';
 import { fromEditorJs, toEditorJs } from '../server/editorjs.mjs';
 import { verbs } from '../server/folio.mjs';
+import { applyBlocks, versionOf } from '../server/edit.mjs';
 import { fromLatex, toLatex } from '../server/latex.mjs';
 import { parse, serialize } from '../server/markdown.mjs';
 import { FOLIO, MCP, body, call, cli, cliFolder, cliFolderA, folder, folderA, outside, page, printAt, printOf, same, tempDir, tmpFolder, types, viaTex } from './helpers.mjs';
@@ -42,6 +43,21 @@ test('json-ordered-start-lost: flattening, checklist and heading levels are name
   const d = tempDir('folio-json-');
   writeFileSync(join(d, 'p.json'), JSON.stringify(page({ type: 'header', data: { text: 'Top', level: 1 } })));
   assert.match(run(['convert', join(d, 'p.json'), join(d, 'p.md')]), /Changed: header \(level 1, made 2\)\./);
+});
+
+test('h1-heading-formats: « # » is a level-1 heading; a page makes it 2 and says so; LaTeX writes it as a section', () => {
+  const md = '# Grand\n\nTexte.\n\n## Petit\n';
+  assert.deepEqual(parse(md).blocks.map((b) => b.data.level), [1, undefined, 2]);
+  const r = toEditorJs(parse(md));
+  assert.deepEqual(r.blocks.map((b) => b.data.level), [2, undefined, 2]);
+  assert.deepEqual(r.changed, ['header (level 1, made 2)']);
+  assert.match(body(md), /\\section\{Grand\}[\s\S]*\\section\{Petit\}/);
+  const d = tempDir('folio-h1-');
+  writeFileSync(join(d, 'a.md'), md);
+  assert.match(run(['convert', join(d, 'a.md'), join(d, 'a.json')]), /Changed: header \(level 1, made 2\)\./);
+  // a page edited from the editor refuses a level 1, never moved in silence
+  const json = JSON.stringify({ blocks: [{ type: 'paragraph', data: { text: 'a' } }] });
+  assert.throws(() => applyBlocks(json, 'json', [{ type: 'header', data: { text: 'T', level: 1 } }], versionOf(json)), /level 2, 3 or 4 \(not 1\)/);
 });
 
 test('missing-file-enoent-and-no-create: a plain message without the host path; insert at the start creates', () => {
@@ -165,8 +181,8 @@ test('cli-read-verbs-missing-args-exit-1: a missing file, address or text is a u
 test('hash-start-paragraph-raw-dropped: « #tag » with no space is a paragraph, kept on a page and in .tex', () => {
   assert.deepEqual(types('#Bénévolat on recrute\n'), ['paragraph']);
   assert.deepEqual(types('Le classement :\n#5 du classement\n'), ['paragraph']);
-  // a real heading, and an empty one, are not
-  assert.deepEqual(types('# Titre\n'), ['raw']);
+  // a real heading is a heading (level 1 too); an empty one stays raw
+  assert.deepEqual(types('# Titre\n'), ['header']);
   assert.deepEqual(types('#\n'), ['raw']);
   assert.deepEqual(types('Texte\n## Titre\n'), ['paragraph', 'header']);
   const r = toEditorJs(parse('#hashtag au début\n'));

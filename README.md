@@ -26,6 +26,7 @@ the same time; the agent reads again, it never writes in the wrong place.
 | Block | In Markdown |
 |---|---|
 | heading, paragraph, list, quote, separator, image, table | as usual (`##`, `-`, `1.`, `>`, `---`, `![]()`, `\| a \| b \|`) |
+| heading levels | `#` to `####`, each one starts a chapter; `#####` and deeper stay raw; a page (Boussole) has levels 2 to 4, a level 1 becomes 2 |
 | formula | a LaTeX formula between two `$$` lines |
 | key figures, timeline, cards, button | a fenced block named after it, one line per item, fields separated by `\|` |
 | anything else | kept as written, never touched (raw) |

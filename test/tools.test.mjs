@@ -260,17 +260,19 @@ test('start-insert-breaks-front-matter: "start" is after the front matter, which
   assert.equal(readFileSync(b.path, 'utf8'), 'top\n\n## T\n\nbody\n');
 });
 
-test('header-level-clamped-and-h1-not-chapter: a level outside 2-4 is refused; « # » stays raw', () => {
+test('header-level-clamped-and-h1-chapter: a level outside 1-4 is refused; « # » is a heading and a chapter', () => {
   const { v, path } = folder('## T\n\nTexte.\n');
   const before = readFileSync(path, 'utf8');
-  for (const level of [1, 5, 6]) assert.throws(() => v.replace('doc.md', 't', printOf(v, 't'), { type: 'header', data: { text: 'New', level } }), /level is 2, 3 or 4/);
+  for (const level of [0, 5, 6]) assert.throws(() => v.replace('doc.md', 't', printOf(v, 't'), { type: 'header', data: { text: 'New', level } }), /level is 1, 2, 3 or 4/);
   assert.equal(readFileSync(path, 'utf8'), before);
   v.replace('doc.md', 't', printOf(v, 't'), { type: 'header', data: { text: 'New', level: 3 } });
   assert.match(readFileSync(path, 'utf8'), /^### New\n/);
-  // decided: a level-1 heading is not a chapter (kept raw, exactly), and the tool description says so
+  v.replace('doc.md', 'new', printOf(v, 'new'), { type: 'header', data: { text: 'Top', level: 1 } });
+  assert.match(readFileSync(path, 'utf8'), /^# Top\n\nTexte\.\n$/);
+  // decided (card 456): a level-1 heading is an ordinary heading, its own chapter, and the tool description says so
   const h1 = folder('# Chapitre\n\nTexte.\n');
-  assert.match(h1.v.outline('doc.md'), /^debut\/1 {2}raw/);
-  assert.match(TOOLS.find((t) => t.name === 'replace').inputSchema.properties.block.description, /level 1 is kept raw in a file, not a chapter/);
+  assert.match(h1.v.outline('doc.md'), /^chapitre {2}header/);
+  assert.match(TOOLS.find((t) => t.name === 'replace').inputSchema.properties.block.description, /level 1, 2, 3 or 4: « # » to « #### » in a file, each one a chapter/);
 });
 
 test('cli-has-no-write-verbs: the command says it only reads (exit 2), and its help says so', () => {

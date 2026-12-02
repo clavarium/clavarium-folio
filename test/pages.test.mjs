@@ -269,7 +269,7 @@ test('json-quote-starting-with-em-dash-lost: a line of dialogue quoted comes bac
   const page = { blocks: [{ type: 'quote', data: { text: '— Non, dit-il.', caption: 'Hugo' } }, { type: 'quote', data: { text: '— Oui.', caption: '' } }] };
   const once = fromEditorJs(page);
   assert.deepEqual(once.blocks.map((b) => b.data), [{ text: '— Non, dit-il.', caption: 'Hugo' }, { text: '— Oui.', caption: '' }]);
-  assert.deepEqual(toEditorJs(parse(serialize(once))), { blocks: page.blocks, skipped: [] });
+  assert.deepEqual(toEditorJs(parse(serialize(once))), { blocks: page.blocks, skipped: [], changed: [] });
   assert.deepEqual(pageViaFiles(page).page.blocks, page.blocks);
   // a caption-like line in the middle still stays raw (kept exactly), as before
   assert.equal(parse('> a\n> — x\n> more\n').blocks[0].type, 'raw');

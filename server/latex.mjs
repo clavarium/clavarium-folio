@@ -45,7 +45,7 @@ const hidden = (md) => /^<!--(?:(?!-->)[\s\S])*-->$/.test(md) || FRONT_MATTER.te
 const verbatim = (md) => (hidden(md) ? [] : ['\\begin{verbatim}', md.replace(/\r/g, ' ').replace(/\\end\{verbatim\}/g, '\\ end{verbatim}'), '\\end{verbatim}']);
 // A block of Folio's own: its Markdown in comment lines (what is read back), then what the PDF shows.
 const folio = (b, visible) => [`% folio:${b.type}`, ...blockToMarkdown(b).split('\n').map((l) => `% | ${commentLine(l)}`), ...(visible ?? verbatim(blockToMarkdown(b))), '% folio:end'].join('\n');
-const SECTION = { 2: 'section', 3: 'subsection', 4: 'subsubsection' };
+const SECTION = { 1: 'section', 2: 'section', 3: 'subsection', 4: 'subsubsection' };
 // A text right after \item or \\ that starts with [ or *: LaTeX would take it as an option (a label, a space) or a
 // star; braced, it is the plain character.
 const guardStart = (t) => t.replace(/^([[*])/, '{$1}');

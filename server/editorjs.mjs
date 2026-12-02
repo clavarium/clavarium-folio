@@ -74,6 +74,8 @@ export function fromEditorJs(json) {
     const over = overLimit(input);
     if (over) { skipped.push(`${type} (over Folio's limits: ${over.replace(/^[a-z]+: /, '')})`); continue; }
     const clean = cleanBlock(input);
+    // a page's headings are of level 2 to 4: a level 1 becomes 2 (named below)
+    if (clean?.type === 'header' && clean.data.level < 2) clean.data.level = 2;
     if (!clean) { skipped.push(type); continue; }
     if (type === 'list' && nested(d.items)) changed.push('list (nested, made flat)');
     if (type === 'list' && d.style === 'checklist') changed.push('list (checklist, made a plain list)');
@@ -109,16 +111,17 @@ const DROPPED = { chiffres: 'without valeur', frise: 'without date or texte', ca
 const FIELDS = { paragraph: ['text'], header: ['text', 'level'], list: ['style', 'items', 'meta', 'start'], quote: ['text', 'caption'], delimiter: [],
   image: ['chemin', 'file', 'alt', 'legende', 'caption'], table: ['withHeadings', 'content'], cartes: ['items'], frise: ['items'], chiffres: ['items'], bouton: ['texte', 'lien', 'style'] };
 
-/** A Folio document → Editor.js JSON for a page. Blocks a page does not know are left out, listed in `skipped`. */
+/** A Folio document → Editor.js JSON for a page. Blocks a page does not know are left out, listed in `skipped`; what
+    is taken in another form (a level-1 heading made 2) is listed in `changed`. */
 export function toEditorJs(doc) {
-  const blocks = []; const skipped = [];
+  const blocks = []; const skipped = []; const changed = [];
   for (const b of doc.blocks) {
     // checked again on the way out (a document may be built by hand): an unsafe link or path never reaches a page
     const d = b.type === 'raw' ? null : cleanBlock(b)?.data;
     const lost = new Set(); const h = (v) => inlineToHtml(v, lost);
     const out = d && {
       paragraph: () => ({ text: h(d.text) }),
-      header: () => ({ text: h(d.text), level: d.level }),
+      header: () => { if (d.level < 2) changed.push(`header (level ${d.level}, made 2)`); return { text: h(d.text), level: Math.max(2, d.level) }; },
       list: () => ({ style: d.style, ...(d.style === 'ordered' && d.start !== undefined && d.start !== 1 ? { meta: { start: d.start } } : {}), items: d.items.map((it) => ({ content: h(it), items: [] })) }),
       quote: () => ({ text: h(d.text), caption: h(d.caption) }),
       delimiter: () => ({}),
@@ -136,7 +139,7 @@ export function toEditorJs(doc) {
   const replies = notes.reduce((n, x) => n + (x.replies?.length ?? 0), 0);
   if (notes.length) skipped.push(`notes (${notes.length})`);
   if (replies) skipped.push(`replies (${replies})`);
-  return { blocks, skipped };
+  return { blocks, skipped, changed };
 }
 const PLAIN = { chiffres: ['valeur', 'libelle'], frise: ['date'], cartes: ['icone', 'titre'], image: ['alt', 'legende'], bouton: ['texte'] };
 const markedPlain = (type, data) => {

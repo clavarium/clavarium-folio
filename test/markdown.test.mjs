@@ -107,7 +107,7 @@ test('adjacent-same-marker-lists-merge-in-markdown-readers: a loose list in a fi
 
 test('every kind of block is read', () => {
   const types = parse(SAMPLE).blocks.map((b) => b.type);
-  assert.deepEqual(types, ['header', 'paragraph', 'list', 'list', 'quote', 'delimiter', 'image', 'table', 'chiffres', 'frise', 'cartes', 'bouton', 'raw', 'raw', 'raw']);
+  assert.deepEqual(types, ['header', 'paragraph', 'list', 'list', 'quote', 'delimiter', 'image', 'table', 'chiffres', 'frise', 'cartes', 'bouton', 'raw', 'header', 'raw']);
 });
 
 test('a file read then written is the same file', () => {

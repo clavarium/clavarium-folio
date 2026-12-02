@@ -59,13 +59,13 @@ function settle(doc) {
   return [...changed];
 }
 // HTML: what is not understood stays raw, as code in a Markdown file (never live HTML there); a heading level Markdown
-// has no chapter for (h1, h5, h6) is moved and said so. Written: the blocks HTML has a form for, in a plain page.
+// has no chapter for (h5, h6) is moved and said so. Written: the blocks HTML has a form for, in a plain page.
 const fenced = (lang, text) => { const f = '`'.repeat(Math.max(3, ...(text.match(/^\s*`{3,}/gm) ?? []).map((r) => r.trim().length + 1))); return `${f}${lang}\n${text}\n${f}`; };
 const fromHtml = (t) => {
   const changed = [];
   const blocks = htmlPieces(t).pieces.map(({ block: b }) => {
     if (b.type === 'raw') return { type: 'raw', data: { md: fenced('html', b.data.md) }, notes: [] };
-    const level = b.type === 'header' ? Math.max(2, Math.min(4, b.data.level)) : null;
+    const level = b.type === 'header' ? Math.max(1, Math.min(4, b.data.level)) : null;
     if (level && level !== b.data.level) changed.push(`header (level ${b.data.level}, made ${level})`);
     return { ...b, data: level ? { ...b.data, level } : b.data, notes: [] };
   });
@@ -79,7 +79,7 @@ const toHtml = (d) => {
 };
 const READERS = { '.html': fromHtml, '.htm': fromHtml, '.md': (t) => parse(t), '.markdown': (t) => parse(t), '.tex': (t) => fromLatex(t), '.json': (t) => fromEditorJs(t) };
 const WRITERS = { '.html': toHtml, '.htm': toHtml, '.md': (d) => ({ text: serialize(d) }), '.markdown': (d) => ({ text: serialize(d) }), '.tex': (d, { part, over }) => { const report = []; return { text: toLatex(d, { report, standalone: !part, over }), changed: report }; },
-  '.json': (d) => { const r = toEditorJs(d); return { text: `${JSON.stringify({ blocks: r.blocks }, null, 2)}\n`, skipped: r.skipped }; } };
+  '.json': (d) => { const r = toEditorJs(d); return { text: `${JSON.stringify({ blocks: r.blocks }, null, 2)}\n`, skipped: r.skipped, changed: r.changed }; } };
 
 /** Converts IN to OUT. `part`: a .tex written as a fragment (no preamble); an OUT .tex that is one already stays one. */
 export function convert(input, output, { part = false } = {}) {

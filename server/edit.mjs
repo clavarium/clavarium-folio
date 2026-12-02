@@ -64,6 +64,8 @@ function checked(list, blocks, format, opts) {
   const out = list.map((item) => {
     if (item?.keep !== undefined) return { keep: index(item.keep, 'keep') };
     if (item?.type === 'raw') throw new Error('a raw block is kept as it is: it cannot be made or changed from a page (edit it as text)');
+    // a page's headings are of level 2 to 4: a level 1 is refused, never moved in silence
+    if (format === 'json' && item?.type === 'header' && Number(item.data?.level) === 1) throw new Error("a page's headings are of level 2, 3 or 4 (not 1)");
     // HTML has six heading levels: checked as a level-2 heading, its own level put back
     const level = format === 'html' && item?.type === 'header' && [1, 2, 3, 4, 5, 6].includes(Number(item.data?.level)) ? Number(item.data.level) : null;
     const [b] = fresh(level ? { ...item, data: { ...item.data, level: 2 } } : item);

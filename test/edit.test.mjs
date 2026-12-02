@@ -133,10 +133,10 @@ test('edit: folio convert reads and writes .html', () => {
   const said = run(['--dir', dir, 'convert', 'a.html', 'a.md']);
   assert.match(said, /blocks written to .*a\.md/);
   const md = readFileSync(join(dir, 'a.md'), 'utf8');
-  assert.match(md, /^## Titre\n\nUn \*\*mot\*\*/);
+  assert.match(md, /^# Titre\n\nUn \*\*mot\*\*/); // an h1 is a « # » heading
   assert.match(md, /```html\n<script>alert\("<p>"\)<\/script>\n```/); // raw HTML kept as code in Markdown, never live
   run(['--dir', dir, 'convert', 'a.md', 'b.html']);
   const back = readFileSync(join(dir, 'b.html'), 'utf8');
-  assert.match(back, /<h2>Titre<\/h2>\n\n<p>Un <strong>mot<\/strong>/);
+  assert.match(back, /<h1>Titre<\/h1>\n\n<p>Un <strong>mot<\/strong>/);
   assert.ok(!back.includes('<script>'));
 });

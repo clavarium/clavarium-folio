@@ -401,10 +401,10 @@ test('tex-ties-dashes-thin-spaces-misread: TeX dashes and no-break spaces are th
 
 test('md-links-relative-anchor-inline-image-lost: a link or image a page cannot hold is named, its text kept', () => {
   // a page takes http(s), mailto, tel and site paths only (Boussole's rule): the others are named, never silent
-  assert.deepEqual(toEditorJs(parse('Voir [la page](autre.md) ici\n')), { blocks: [{ type: 'paragraph', data: { text: 'Voir la page ici' } }], skipped: ['paragraph (link autre.md left out)'] });
+  assert.deepEqual(toEditorJs(parse('Voir [la page](autre.md) ici\n')), { blocks: [{ type: 'paragraph', data: { text: 'Voir la page ici' } }], skipped: ['paragraph (link autre.md left out)'], changed: [] });
   assert.deepEqual(toEditorJs(parse('[ancre](#haut)\n')).skipped, ['paragraph (link #haut left out)']);
   // an image inside a text: its alt text stays, without a stray « ! »
-  assert.deepEqual(toEditorJs(parse('Voir ![logo](img/l.png) ici\n')), { blocks: [{ type: 'paragraph', data: { text: 'Voir logo ici' } }], skipped: ['paragraph (image img/l.png inside the text left out)'] });
+  assert.deepEqual(toEditorJs(parse('Voir ![logo](img/l.png) ici\n')), { blocks: [{ type: 'paragraph', data: { text: 'Voir logo ici' } }], skipped: ['paragraph (image img/l.png inside the text left out)'], changed: [] });
   assert.deepEqual(toEditorJs(parse('- [a](/x) et [b](javascript:alert(1))\n')).skipped, ['list (link javascript:alert(1) left out)']);
   assert.deepEqual(toEditorJs(parse('Voir [ici](/a)\n')).skipped, []);
   // LaTeX: an anchor stays a link both ways; a link LaTeX refuses keeps its text visible (see the report)
@@ -433,7 +433,7 @@ test('html-comment-with-blank-lines-content-published: a commented draft is one 
   assert.deepEqual(doc.blocks.map((b) => b.type), ['raw', 'paragraph']);
   assert.equal(doc.blocks[0].data.md, '<!-- draft\n\n## Secret heading\n\nhidden para\n\n-->');
   assert.equal(serialize(doc), text);
-  assert.deepEqual(toEditorJs(doc), { blocks: [{ type: 'paragraph', data: { text: 'Visible' } }], skipped: ['raw'] });
+  assert.deepEqual(toEditorJs(doc), { blocks: [{ type: 'paragraph', data: { text: 'Visible' } }], skipped: ['raw'], changed: [] });
   // in LaTeX it is kept in comment lines only (it reads back), never printed in the PDF
   const tex = toLatex(doc);
   assert.doesNotMatch(tex.replace(/^%.*$/gm, ''), /Secret heading|hidden para|-->/);
@@ -713,8 +713,12 @@ test('front-matter-shapes-not-recognized: block scalars, comments, quoted keys a
     assert.equal(after.blocks[0].data.md, fm, fm);
     assert.equal(after.blocks[1].data.text, 'Avant', fm);
   }
-  // a rule then text that is not settings is not a front matter
-  assert.deepEqual(types('---\n# Titre\n\nUn texte.\n\n---\n'), ['delimiter', 'raw', 'paragraph', 'delimiter']);
+  // a rule then text that is not settings is not a front matter: its « # » line is a heading
+  assert.deepEqual(types('---\n# Titre\n\nUn texte.\n\n---\n'), ['delimiter', 'header', 'paragraph', 'delimiter']);
+  // a front matter's comment line is never read as a heading, wherever it is in it, and a heading after it is one
+  for (const fm of ['---\n# c\ntitle: x\n---', '---\ntitle: x\n# c\n---', '---\n# a\ntitle: x\n# b\n---']) {
+    assert.deepEqual(parse(`${fm}\n# T\n\nText\n`).blocks.map((b) => [b.type, b.data.md ?? b.data.level]), [['raw', fm], ['header', 1], ['paragraph', undefined]], fm);
+  }
   assert.deepEqual(types('+++\nUn texte\n+++\n'), ['paragraph']);
 });
 

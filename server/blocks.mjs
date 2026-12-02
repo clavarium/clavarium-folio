@@ -89,7 +89,7 @@ const tooLong = (pairs) => { for (const [what, value, max] of pairs) if (size(va
 export const KINDS = {
   header: {
     label: 'Titre',
-    check: (d) => (oneLine(d?.text, 500) ? { text: oneLine(d.text, 500), level: Math.max(2, Math.min(4, Number(d.level) || 2)) } : null),
+    check: (d) => (oneLine(d?.text, 500) ? { text: oneLine(d.text, 500), level: Math.max(1, Math.min(4, Number(d.level) || 2)) } : null),
     over: (d) => tooLong([['a heading', d?.text, 500]]),
     write: (d) => `${'#'.repeat(d.level)} ${d.text}`,
   },
@@ -169,7 +169,7 @@ export const KINDS = {
     over: (d) => (String(d?.tex ?? '').trim().length > 5000 ? `a formula of ${String(d?.tex ?? '').trim().length} characters, 5000 at most` : ''),
     write: (d) => `$$\n${d.tex}\n$$`,
   },
-  // What is none of the above (code, raw HTML, a heading of level 1 or 5…): kept as it was written, never touched.
+  // What is none of the above (code, raw HTML, a heading of level 5 or 6…): kept as it was written, never touched.
   raw: { label: 'Brut', check: (d) => ({ md: String(d?.md ?? '') }), write: (d) => d.md },
 };
 
@@ -260,7 +260,7 @@ export function markdownToBlock(text) {
   }
   if (/^(```|~~~)/.test(t) || /^---\n/.test(t) || isFrontMatter(t)) return raw; // code, or a front matter
   if ((m = t.match(/^\$\$\n([\s\S]+?)\n\$\$$/))) return typed('formule', { tex: m[1] }) ?? raw;
-  if ((m = t.match(/^(#{2,4})[ \t]+(.+)$/))) return typed('header', { level: m[1].length, text: m[2] }) ?? raw;
+  if ((m = t.match(/^(#{1,4})[ \t]+(.+)$/))) return typed('header', { level: m[1].length, text: m[2] }) ?? raw;
   if (RULE.test(t)) return { type: 'delimiter', data: {} };
   if ((m = t.match(/^!\[([^\]]*)\]\((\S+?)(?: "((?:[^"\\]|\\.)*)")?\)$/))) return typed('image', { alt: m[1], chemin: m[2], legende: (m[3] ?? '').replace(/\\(["\\])/g, '$1') }) ?? raw;
   // A flat list, one item per marker line; an item may run over several lines (its next lines indented, as a
