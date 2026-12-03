@@ -92,7 +92,11 @@ byte; only changed blocks are written by the format; what is no block (a LaTeX p
 the spacing between untouched blocks) never moves. A raw block is read-only: kept, moved or deleted, never made or
 changed from a page. New blocks are checked as the AI's writes are. A version that is not the text's is refused (the
 file changed since the page read it). In HTML, a script, a style, an `on…` attribute or any tag or attribute not
-listed stays a raw block, never run nor changed; a page wrapped in a `<div>` is one raw block for now.
+listed stays a raw block, never run nor changed. A page built of boxes (slides in `<section>`, columns and cards in
+`<div>`, `<article>`, `<main>`, `<header>`, `<footer>`, `<aside>`) is read inside them: the boxes' own tags stay where
+they were, a block's own `class`, `id`, `style`, `lang`, `dir` or `title` is kept when its text changes, a new block
+goes in the box of the one before it, and a box whose blocks are all deleted goes with them. Only when editing:
+converting a page reads no box and keeps no class, so that nothing is lost in silence.
 
 ## Images
 

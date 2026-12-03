@@ -33,7 +33,7 @@ function read(text, format) {
     const start = m ? m.index + '\\begin{document}'.length : 0; const end = m ? start + m[1].length : text.length;
     return { start, end, pieces: texPieces(text.slice(start, end)).map((p) => ({ ...p, start: p.start + start, end: p.end + start })) };
   }
-  if (format === 'html') return htmlPieces(text);
+  if (format === 'html') return htmlPieces(text, { edit: true });
   if (format === 'json') {
     let page; try { page = JSON.parse(text); } catch { page = null; }
     if (!page || typeof page !== 'object' || !Array.isArray(page.blocks)) throw new Error('this is not the JSON of a page (Editor.js): no list of blocks');
@@ -103,8 +103,16 @@ export function applyBlocks(text, format, list, version, opts = {}) {
   }
   // tex and html: the text up to the first block, then each block with what was before it in the file (its notes,
   // its blank lines) or a blank line when it is new, then what followed the last block, to the end of the file
-  const render = format === 'tex' ? (b) => blockToLatex(b) : blockToHtml;
-  const { pieces } = r; const lead = (i) => t.slice(i ? pieces[i - 1].end : r.start, pieces[i].start);
+  const { pieces } = r;
+  // a block changed in its place keeps its own opening tag when it had one with its look (a class, a style)
+  const render = format === 'tex' ? (b) => blockToLatex(b) : (b, from) => {
+    const html = blockToHtml(b); const open = from == null ? null : pieces[from].block.open;
+    if (!open || pieces[from].block.type !== b.type) return html;
+    const was = /^<([a-zA-Z0-9]+)/.exec(open)[1].toLowerCase(); const now = /^<([a-zA-Z0-9]+)[^>]*>/.exec(html);
+    return now && now[1].toLowerCase() === was ? open + html.slice(now[0].length) : html;
+  };
+  if (r.nested) return readsBack(boxed(t, r, items, render), format, items, pieces);
+  const lead = (i) => t.slice(i ? pieces[i - 1].end : r.start, pieces[i].start);
   // the first block takes the spacing the file had before its first block
   const edge = pieces.length ? /^\s*/.exec(lead(0))[0] : r.start ? '\n' : '';
   let out = t.slice(0, r.start); let prev = null;
@@ -116,12 +124,58 @@ export function applyBlocks(text, format, list, version, opts = {}) {
     // (a block changed in its place, of the same type, keeps its spacing)
     const inPlace = prev === i - 1 && (x.keep !== undefined || x.block.type === pieces[i].block.type);
     if (i != null && k && !inPlace && !/\n[^\S\n]*\n/.test(before)) before = `\n\n${before.trimStart()}`;
-    out += before + (x.keep !== undefined ? t.slice(pieces[i].start, pieces[i].end) : render(x.block));
+    out += before + (x.keep !== undefined ? t.slice(pieces[i].start, pieces[i].end) : render(x.block, x.from));
     prev = i ?? null;
   });
   out += t.slice(pieces.length ? pieces.at(-1).end : r.start, r.end) + t.slice(r.end);
-  // the text must read back as the same blocks, in the same places (as the AI's writes are checked)
+  return readsBack(out, format, items, pieces);
+}
+// the text must read back as the same blocks, in the same places (as the AI's writes are checked)
+function readsBack(out, format, items, pieces) {
   const back = listOf(read(out, format));
   if (back.length !== items.length || items.some((x, k) => back[k].type !== (x.block ?? pieces[x.keep].block).type)) throw new Error('this list would not read back as written (a block would run into another one); nothing was written');
   return out;
+}
+
+/* AN HTML PAGE BUILT OF BOXES (03-12: slides, columns, cards): what lies between its blocks holds the boxes' own tags,
+   so it never travels with a block. Every piece of it stays where it was, in order; each block goes into a slot
+   between them. The blocks that keep their order (the longest run of them in the file's order) stay in their own
+   slot; one moved or new goes right after the block before it in the list, in that block's box (the first ones of the
+   list, before the first that stayed). A deleted block leaves its box as it was. */
+function boxed(t, r, items, render) {
+  const { pieces } = r; const n = pieces.length;
+  const origin = items.map((x) => x.keep ?? x.from ?? null);
+  // the longest run of original places in increasing order (patience sorting), by item
+  const tails = []; const link = new Array(items.length).fill(-1);
+  origin.forEach((o, k) => {
+    if (o == null) return;
+    let lo = 0; let hi = tails.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (origin[tails[mid]] < o) lo = mid + 1; else hi = mid; }
+    if (lo) link[k] = tails[lo - 1];
+    tails[lo] = k;
+  });
+  const stays = new Set(); for (let k = tails.length ? tails.at(-1) : -1; k >= 0; k = link[k]) stays.add(k);
+  const slot = new Array(items.length).fill(null);
+  items.forEach((_, k) => { slot[k] = stays.has(k) ? origin[k] : k ? slot[k - 1] : null; });
+  const first = Math.min(...[...stays].map((k) => origin[k]), n ? n - 1 : 0);
+  for (let k = 0; k < items.length && slot[k] == null; k += 1) slot[k] = stays.size ? first : 0;
+  const slots = Math.max(n, 1);
+  const bySlot = Array.from({ length: slots }, () => []);
+  items.forEach((x, k) => bySlot[slot[k]].push(x));
+  // a box left with no block (all of its blocks deleted) goes as a whole: its tags would read as a raw block
+  const filled = new Set(); items.forEach((_, k) => filled.add(slot[k]));
+  const gone = (r.boxes ?? []).filter((b) => { const inside = pieces.map((p, j) => (p.start >= b.start && p.end <= b.end ? j : -1)).filter((j) => j >= 0); return !inside.some((j) => filled.has(j)); });
+  const cut = (a, z) => { let text = ''; let at = a; for (const b of gone.filter((g) => g.end > a && g.start < z).sort((x, y) => x.start - y.start)) { if (b.start > at) text += t.slice(at, b.start); at = Math.max(at, b.end); } return text + (at < z ? t.slice(at, z) : ''); };
+  const gap = (j) => cut(j ? pieces[j - 1].end : r.start, j < n ? pieces[j].start : r.end);
+  let out = t.slice(0, r.start);
+  for (let j = 0; j < slots; j += 1) {
+    const g = n ? gap(j) : t.slice(r.start, r.end); out += g;
+    const indent = /\n([^\S\n]*)$/.exec(g)?.[1] ?? '';
+    bySlot[j].forEach((x, k) => {
+      if (k) out += `\n${indent}`;
+      out += x.keep !== undefined ? t.slice(pieces[x.keep].start, pieces[x.keep].end) : render(x.block, x.from).replace(/\n/g, `\n${indent}`);
+    });
+  }
+  if (n) out += gap(n);
+  return out + t.slice(r.end);
 }

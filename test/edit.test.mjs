@@ -39,7 +39,8 @@ test('edit: blocks read in each format, the rest raw', () => {
   const types = (text, f) => blocksOf(text, f).blocks.map((b) => b.type);
   assert.deepEqual(types(MD, 'md'), ['raw', 'header', 'paragraph', 'list', 'raw', 'table']);
   assert.deepEqual(types(TEX, 'tex'), ['raw', 'header', 'paragraph', 'paragraph', 'raw', 'list', 'formule']);
-  assert.deepEqual(types(HTML, 'html'), ['header', 'paragraph', 'raw', 'raw', 'list', 'raw', 'table', 'delimiter']);
+  // (a block inside a box of the page, the div, is read too: 03-12)
+  assert.deepEqual(types(HTML, 'html'), ['header', 'paragraph', 'raw', 'paragraph', 'list', 'raw', 'table', 'delimiter']);
   assert.deepEqual(types(JSON_PAGE, 'json'), ['header', 'paragraph', 'raw', 'list']);
   assert.equal(blocksOf(HTML, 'html').blocks[1].data.text, 'Un **mot**, [lien](https://x.fr).');
 });
@@ -72,9 +73,9 @@ test('edit: insert, delete and move; the preamble, the head and what is between 
   // html: a block moved, one deleted, one inserted; the head and the script untouched
   const html = edit(HTML, 'html', (b) => [{ keep: 1 }, { keep: 0 }, ...b.slice(2, 6).map((_, i) => ({ keep: i + 2 })), { type: 'quote', data: { text: 'Cité', caption: 'Moi' } }, { keep: 7 }]);
   assert.ok(html.startsWith(HTML.slice(0, HTML.indexOf('<body>') + 6)));
-  assert.ok(html.includes('<blockquote>\n  <p>Cité</p>\n  <footer>— Moi</footer>\n</blockquote>') && !html.includes('<table>'));
+  assert.ok(html.includes('  <blockquote>\n    <p>Cité</p>\n    <footer>— Moi</footer>\n  </blockquote>') && !html.includes('<table>'));
   assert.ok(html.indexOf('<p>Un') < html.indexOf('<h1>') && html.includes('<script>alert("<p>")</script>'));
-  assert.deepEqual(blocksOf(html, 'html').blocks.map((b) => b.type), ['paragraph', 'header', 'raw', 'raw', 'list', 'raw', 'quote', 'delimiter']);
+  assert.deepEqual(blocksOf(html, 'html').blocks.map((b) => b.type), ['paragraph', 'header', 'raw', 'paragraph', 'list', 'raw', 'quote', 'delimiter']);
   // md: notes move with their block; a block inserted between two kept ones
   const md = edit(MD, 'md', () => [{ keep: 0 }, { keep: 2 }, { keep: 1 }, { type: 'header', data: { text: 'Nouveau', level: 3 } }, { keep: 3 }]);
   assert.equal(md, '---\ntitle: x\n---\n\n<!-- note Ann : vu -->\nLe  site,\nsur deux lignes.\n\n## Projet\n\n### Nouveau\n\n- un\n- deux\n');
@@ -139,4 +140,29 @@ test('edit: folio convert reads and writes .html', () => {
   const back = readFileSync(join(dir, 'b.html'), 'utf8');
   assert.match(back, /<h1>Titre<\/h1>\n\n<p>Un <strong>mot<\/strong>/);
   assert.ok(!back.includes('<script>'));
+});
+
+test('edit: an HTML page built of boxes (slides, columns, cards): its blocks read inside them, every box kept where it was', () => {
+  const deck = '<!doctype html>\n<html><head><style>.slide{display:none}</style></head>\n<body>\n\n<section class="slide on">\n<h1>Vision <span class="k">produit</span></h1>\n<p class="sub">Où on va</p>\n</section>\n\n<section class="slide">\n<h2>Le problème</h2>\n<ul class="big">\n<li><b>Hybride</b> : intrusion</li>\n<li>Droits valides</li>\n</ul>\n</section>\n\n<section class="slide">\n<h2>Pour qui</h2>\n<div class="cols">\n<div class="col"><h3>Défense</h3><p>Administrations</p></div>\n<div class="col warm"><h3>Marques</h3><p><em>à confirmer</em></p></div>\n</div>\n</section>\n\n<div class="nav"><button id="p">‹</button></div>\n<script>go(0)</script>\n</body>\n</html>\n';
+  const { blocks } = blocksOf(deck, 'html');
+  assert.deepEqual(blocks.map((b) => b.type), ['raw', 'paragraph', 'header', 'list', 'header', 'header', 'paragraph', 'header', 'paragraph', 'raw', 'raw']);
+  assert.equal(blocks[1].data.text, 'Où on va');
+  assert.deepEqual(blocks[3].data.items, ['**Hybride** : intrusion', 'Droits valides']);
+  // kept whole: byte for byte
+  assert.equal(edit(deck, 'html', keepAll), deck);
+  // a text changed in a card: its look (class) kept, every box and the script as they were
+  const one = edit(deck, 'html', (b) => b.map((x, i) => (i === 1 ? { type: 'paragraph', data: { text: 'Où **nous** allons' }, from: 1 } : i === 3 ? { type: 'list', data: { style: 'unordered', items: ['Hybride', 'Droits', 'Narratif'] }, from: 3 } : { keep: i })));
+  assert.equal(one, deck.replace('<p class="sub">Où on va</p>', '<p class="sub">Où <strong>nous</strong> allons</p>').replace('<ul class="big">\n<li><b>Hybride</b> : intrusion</li>\n<li>Droits valides</li>\n</ul>', '<ul class="big">\n  <li>Hybride</li>\n  <li>Droits</li>\n  <li>Narratif</li>\n</ul>'));
+  // a new paragraph after a card's title stays in that card; a block moved up goes after the one before it, in its box
+  const two = edit(deck, 'html', (b) => [...b.slice(0, 8).map((_, i) => ({ keep: i })), { type: 'paragraph', data: { text: 'Nouveau' } }, { keep: 8 }, { keep: 9 }, { keep: 10 }]);
+  assert.match(two, /<div class="col warm"><h3>Marques<\/h3>\n<p>Nouveau<\/p><p><em>à confirmer<\/em><\/p><\/div>/);
+  assert.equal((two.match(/<section/g) ?? []).length, 3);
+  // a whole card deleted: its box goes too, the others stay
+  const three = edit(deck, 'html', (b) => b.map((_, i) => i).filter((i) => i !== 7 && i !== 8).map((i) => ({ keep: i })));
+  assert.ok(!three.includes('col warm') && three.includes('<div class="col"><h3>Défense</h3>') && three.includes('<script>go(0)</script>'));
+  assert.deepEqual(blocksOf(three, 'html').blocks.map((b) => b.type), ['raw', 'paragraph', 'header', 'list', 'header', 'header', 'paragraph', 'raw', 'raw']);
+  // an on… handler on a block, or a class on an image: still raw
+  assert.deepEqual(blocksOf('<section><p onclick="x()">a</p><img class="c" src="x.png" alt="x"><p>b</p></section>', 'html').blocks.map((b) => b.type), ['raw', 'raw', 'paragraph']);
+  // converting a page (not editing it) reads no box and keeps no class: nothing lost in silence
+  assert.deepEqual(htmlPieces('<div class="x"><p class="y">a</p></div>').pieces.map((p) => p.block.type), ['raw']);
 });

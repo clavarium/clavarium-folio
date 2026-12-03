@@ -16,6 +16,11 @@ const VOID = words('area base br col embed hr img input link meta source track w
 const RAW_TEXT = words('script style textarea title xmp');
 // the attributes a block may have, by tag (and a link, its href); any other one makes the block raw
 const ATTRS = { img: ['src', 'alt', 'title'], ol: ['start'] };
+// EDITED FROM A PAGE (03-12): a block may also carry these, its opening tag then written back as it was (its look kept
+// when its text changes); never an on… handler, never on an image (its tag is its data)
+const KEPT_ATTRS = words('class id style lang dir title');
+// and the boxes a page is built of (a slide, a column, a card): read inside, the box itself kept as it was
+const CONTAINERS = words('section div article main header footer aside');
 
 // The end of a tag that starts at i (after its « > », a « > » inside quotes skipped): linear, never a backtracking
 // pattern on a hostile tag. -1 when it never closes, or a blank line comes first (outside quotes): a file full of
@@ -54,11 +59,17 @@ const parts = (html, names) => {
   return html.slice(at).trim() ? null : out;
 };
 
-/** One element of the file → a block, or null when it is not one of the listed ones, whole (it is then raw). */
-function typed(src) {
+/** One element of the file → a block, or null when it is not one of the listed ones, whole (it is then raw).
+    `keep`: attributes of KEPT_ATTRS allowed too (an editor writes the opening tag back as it was: `open`). */
+function typed(src, keep = false) {
   const open = src.slice(0, tagEnd(src, 0)); const tag = readTag(open); if (!tag) return null;
   const { name, attrs } = tag;
-  if ([...attrs.keys()].some((k) => !(ATTRS[name] ?? []).includes(k))) return null;
+  const extra = [...attrs.keys()].filter((k) => !(ATTRS[name] ?? []).includes(k));
+  if (extra.length && (!keep || name === 'img' || extra.some((k) => !KEPT_ATTRS.has(k)))) return null;
+  const b = typedBlock(src, open, name, attrs);
+  return b && extra.length ? Object.assign(b, { open }) : b;
+}
+function typedBlock(src, open, name, attrs) {
   const inner = VOID.has(name) ? '' : src.slice(open.length).replace(new RegExp(`</${name}\\s*>$`, 'i'), '');
   const lost = new Set(); let bad = false;
   const il = (html, breaks = false) => { if (!inlineOnly(html)) bad = true; return htmlToInline(html, lost, { breaks }); };
@@ -86,13 +97,16 @@ function typed(src) {
 }
 
 /** HTML → its blocks, each with its [start, end) in the file; `start`/`end`: the part of the file holding them (the
-    <body>, or the whole file for a fragment). Spaces between blocks belong to no block. */
-export function htmlPieces(text) {
+    <body>, or the whole file for a fragment). Spaces between blocks belong to no block.
+    `opts.edit` (a page's block editor): blocks inside the boxes of a page (CONTAINERS: a slide, a column, a card) are
+    read too, the boxes' own tags left between blocks, as the spacing is; a block's own class or style kept (typed,
+    `keep`). `nested` says when a box was entered (edit.mjs then keeps every box in its place). */
+export function htmlPieces(text, opts = {}) {
   const s = String(text ?? '');
   const body = /<body\b[^>]*>/i.exec(s); const head = body ? null : /<\/head\s*>/i.exec(s);
   const start = body ? body.index + body[0].length : head ? head.index + head[0].length : 0;
   const close = /<\/(?:body|html)\s*>/gi; close.lastIndex = start; const end = close.exec(s)?.index ?? s.length;
-  const pieces = []; const matched = new Map();
+  const matched = new Map(); let nested = false; const boxes = [];
   // the closing tag of each opening one, for one element name, found once for the whole file (nested ones paired)
   const pairs = (name) => {
     if (matched.has(name)) return matched.get(name);
@@ -103,26 +117,40 @@ export function htmlPieces(text) {
     }
     matched.set(name, map); return map;
   };
-  const blankOrEnd = (i) => { const m = /\n[^\S\n]*\n/g; m.lastIndex = i; const r = m.exec(s); return r && r.index < end ? r.index : end; };
-  let i = start;
-  while (i < end) {
-    if (/\s/.test(s[i])) { i += 1; continue; }
-    let z;
-    if (s.startsWith('<!--', i)) { const c = s.indexOf('-->', i + 4); z = c < 0 || c + 3 > end ? end : c + 3; }
-    else if (s[i] === '<' && /[a-zA-Z]/.test(s[i + 1] ?? '')) {
-      const e = tagEnd(s, i); const name = /^<([a-zA-Z][a-zA-Z0-9-]*)/.exec(s.slice(i, i + 40))?.[1].toLowerCase();
-      if (e < 0 || e > end) z = blankOrEnd(i);
-      else if (VOID.has(name) || s[e - 2] === '/') z = e;
-      else if (RAW_TEXT.has(name)) { const re = new RegExp(`</${name}`, 'gi'); re.lastIndex = e; const c = re.exec(s)?.index ?? -1; const ce = c < 0 ? -1 : tagEnd(s, c); z = ce < 0 || ce > end ? end : ce; }
-      else z = pairs(name).get(i) ?? blankOrEnd(i); // never closed: raw, up to the next blank line
-    } else if (s[i] === '<' && /[!?/]/.test(s[i + 1] ?? '')) { const e = tagEnd(s, i); z = e < 0 || e > end ? blankOrEnd(i) : e; }
-    else { const m = /\n[^\S\n]*(?:\n|<)/g; m.lastIndex = i; const r = m.exec(s); z = r && r.index < end ? r.index : end; } // text outside any tag
-    while (z > i + 1 && /\s/.test(s[z - 1])) z -= 1;
-    const src = s.slice(i, z);
-    pieces.push({ start: i, end: z, block: (s[i] === '<' && typed(src)) || { type: 'raw', data: { md: src } } });
-    i = z;
-  }
-  return { start, end, pieces };
+  const scan = (from, to, depth) => {
+    const pieces = [];
+    const blankOrEnd = (i) => { const m = /\n[^\S\n]*\n/g; m.lastIndex = i; const r = m.exec(s); return r && r.index < to ? r.index : to; };
+    let i = from;
+    while (i < to) {
+      if (/\s/.test(s[i])) { i += 1; continue; }
+      let z; let box = null;
+      if (s.startsWith('<!--', i)) { const c = s.indexOf('-->', i + 4); z = c < 0 || c + 3 > to ? to : c + 3; }
+      else if (s[i] === '<' && /[a-zA-Z]/.test(s[i + 1] ?? '')) {
+        const e = tagEnd(s, i); const name = /^<([a-zA-Z][a-zA-Z0-9-]*)/.exec(s.slice(i, i + 40))?.[1].toLowerCase();
+        if (e < 0 || e > to) z = blankOrEnd(i);
+        else if (VOID.has(name) || s[e - 2] === '/') z = e;
+        else if (RAW_TEXT.has(name)) { const re = new RegExp(`</${name}`, 'gi'); re.lastIndex = e; const c = re.exec(s)?.index ?? -1; const ce = c < 0 ? -1 : tagEnd(s, c); z = ce < 0 || ce > to ? to : ce; }
+        else {
+          const paired = pairs(name).get(i);
+          z = paired !== undefined && paired <= to ? paired : blankOrEnd(i); // never closed: raw, up to the next blank line
+          if (opts.edit && paired !== undefined && paired <= to && CONTAINERS.has(name) && depth < 12 && readTag(s.slice(i, e))) box = { inner: e, close: s.lastIndexOf('<', paired - 1) };
+        }
+      } else if (s[i] === '<' && /[!?/]/.test(s[i + 1] ?? '')) { const e = tagEnd(s, i); z = e < 0 || e > to ? blankOrEnd(i) : e; }
+      else { const m = /\n[^\S\n]*(?:\n|<)/g; m.lastIndex = i; const r = m.exec(s); z = r && r.index < to ? r.index : to; } // text outside any tag
+      while (z > i + 1 && /\s/.test(s[z - 1])) z -= 1;
+      // a box holding at least one block: its blocks, the box's tags between them
+      if (box && box.close > box.inner) {
+        const inside = scan(box.inner, box.close, depth + 1);
+        if (inside.some((p) => p.block.type !== 'raw')) { pieces.push(...inside); boxes.push({ start: i, end: z }); nested = true; i = z; continue; }
+      }
+      const src = s.slice(i, z);
+      pieces.push({ start: i, end: z, block: (s[i] === '<' && typed(src, Boolean(opts.edit))) || { type: 'raw', data: { md: src } } });
+      i = z;
+    }
+    return pieces;
+  };
+  const pieces = scan(start, end, 0);
+  return { start, end, pieces, nested, boxes };
 }
 
 /** One block → HTML. A block HTML has no form for here (key figures, a timeline, cards, a button, a formula, raw) or a
