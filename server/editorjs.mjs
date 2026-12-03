@@ -6,18 +6,23 @@
 //   - list items are objects { content, items } there (nested lists), plain text here.
 // Blocks Boussole does not know (table, formula, raw) are left out of a page, and said so.
 import { cleanBlock, cleanInline, overLimit, safeLink, FRONT_MATTER } from './blocks.mjs';
-import { parseInline, toHtml, fromHtml, toMarkdown } from './inline.mjs';
+import { parseInline, toHtml, fromHtml, toMarkdown, spansBalanced } from './inline.mjs';
 
 /** Markdown inline (bold, italic, link, line break) → the HTML a page accepts. A link a page refuses, or an image
     inside the text, keeps its text and is named in `lost` (a Set, if given). */
-export const inlineToHtml = (md, lost = null) => toHtml(parseInline(md), lost);
+export function inlineToHtml(md, lost = null, opts = {}) {
+  const nodes = parseInline(md);
+  // spans kept (a page's block editor): each closed, in order, or the text is not written
+  if (opts.spans && !spansBalanced(nodes)) lost?.add('a <span> not closed');
+  return toHtml(nodes, lost, opts);
+}
 
 /** The HTML of a page's text → Markdown inline. Only the allowed tags count; any other keeps its text, and is named
     in `lost` (a Set, if given), as is a link a page should not hold. */
-export function htmlToInline(html, lost = null, { breaks = false } = {}) {
+export function htmlToInline(html, lost = null, { breaks = false, spans = false } = {}) {
   // in a paragraph (breaks), a line break of the page is a hard break of Markdown (written « \\ » at the end of the
   // line), never a soft one a reader would join; elsewhere it is a line break, made a space. Spaces around it go.
-  const text = toMarkdown(fromHtml(html, lost), { br: breaks ? '\u0012' : '\n' }).replace(/(?<![^\S\n])[^\S\n]*\u0012[^\S\n]*/g, '\u0012');
+  const text = toMarkdown(fromHtml(html, lost, { spans }), { br: breaks ? '\u0012' : '\n' }).replace(/(?<![^\S\n])[^\S\n]*\u0012[^\S\n]*/g, '\u0012');
   // what cleaning takes away is named: an empty line inside (<br><br>), a no-break space at the edge of a line
   const shown = text.replace(/\u0012/g, '\n');
   if (lost && /\S[^\S\n]*\n[^\S\n]*\n[\s\S]*\S/.test(shown)) lost.add('empty line');

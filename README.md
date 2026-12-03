@@ -95,7 +95,9 @@ file changed since the page read it). In HTML, a script, a style, an `on…` att
 listed stays a raw block, never run nor changed. A page built of boxes (slides in `<section>`, columns and cards in
 `<div>`, `<article>`, `<main>`, `<header>`, `<footer>`, `<aside>`) is read inside them: the boxes' own tags stay where
 they were, a block's own `class`, `id`, `style`, `lang`, `dir` or `title` is kept when its text changes, a new block
-goes in the box of the one before it, and a box whose blocks are all deleted goes with them. Only when editing:
+goes in the box of the one before it, and a box whose blocks are all deleted goes with them. A coloured word inside a
+block's text (`<span class="…">`, with only `class`, `style`, `lang`, `dir` or `title`) is kept in the text as that
+tag and written back the same; a span with anything else keeps its block raw. Only when editing:
 converting a page reads no box and keeps no class, so that nothing is lost in silence.
 
 `viewOf(text)` gives a copy of an HTML page with `data-folio="i"` in the opening tag of each block it reads (i: its

@@ -51,7 +51,7 @@ function readTag(tag) {
 
 // Inside a block: text and the marks a page holds, bare (<b> <strong> <i> <em> <br>, <a href="…">), nothing else.
 const INLINE = /^<\/?(?:b|strong|i|em)\s*>$|^<br\s*\/?>$|^<\/a\s*>$|^<a\s+href\s*=\s*(?:"[^"]*"|'[^']*')\s*>$/i;
-const inlineOnly = (html) => !html.includes('<!--') && [...html.matchAll(/<[^>]*>?/g)].every((m) => INLINE.test(m[0]));
+const inlineOnly = (html, spans = false) => !html.includes('<!--') && [...html.matchAll(/<[^>]*>?/g)].every((m) => INLINE.test(m[0]) || (spans && /^<\/?span(?:\s[^<>]*)?>$/i.test(m[0])));
 // the parts of a container (<li>, <tr>, <td>…), bare, with only spaces between them; null otherwise
 const parts = (html, names) => {
   const re = new RegExp(`\\s*<(${names})\\s*>([\\s\\S]*?)</\\1\\s*>`, 'iy'); const out = []; let m; let at = 0;
@@ -66,13 +66,14 @@ function typed(src, keep = false) {
   const { name, attrs } = tag;
   const extra = [...attrs.keys()].filter((k) => !(ATTRS[name] ?? []).includes(k));
   if (extra.length && (!keep || name === 'img' || extra.some((k) => !KEPT_ATTRS.has(k)))) return null;
-  const b = typedBlock(src, open, name, attrs);
+  const b = typedBlock(src, open, name, attrs, keep);
   return b && extra.length ? Object.assign(b, { open }) : b;
 }
-function typedBlock(src, open, name, attrs) {
+function typedBlock(src, open, name, attrs, keep = false) {
   const inner = VOID.has(name) ? '' : src.slice(open.length).replace(new RegExp(`</${name}\\s*>$`, 'i'), '');
   const lost = new Set(); let bad = false;
-  const il = (html, breaks = false) => { if (!inlineOnly(html)) bad = true; return htmlToInline(html, lost, { breaks }); };
+  // a page's block editor (keep) reads a coloured word too (<span class="…">): it is written back as it was
+  const il = (html, breaks = false) => { if (!inlineOnly(html, keep)) bad = true; return htmlToInline(html, lost, { breaks, spans: keep }); };
   let b = null; let m;
   if ((m = /^h([1-6])$/.exec(name))) { b = cleanBlock({ type: 'header', data: { text: il(inner), level: 2 } }); if (b) b.data.level = Number(m[1]); }
   else if (name === 'p') b = cleanBlock({ type: 'paragraph', data: { text: il(inner, true) } });
@@ -155,8 +156,9 @@ export function htmlPieces(text, opts = {}) {
 
 /** One block → HTML. A block HTML has no form for here (key figures, a timeline, cards, a button, a formula, raw) or a
     link a page refuses is an error: the caller says so, nothing is dropped in silence. */
-export function blockToHtml(b) {
-  const lost = new Set(); const d = b.data; const il = (t) => inlineToHtml(t, lost); const a = (v) => escapeHtml(String(v));
+/** A block → its HTML. `opts.spans`: a page's block editor, whose text may hold a page's coloured words (<span>). */
+export function blockToHtml(b, opts = {}) {
+  const lost = new Set(); const d = b.data; const il = (t) => inlineToHtml(t, lost, { spans: Boolean(opts.spans) }); const a = (v) => escapeHtml(String(v));
   const lines = (open, rows, close) => [open, ...rows.map((r) => `  ${r}`), close].join('\n');
   const out = {
     header: () => `<h${d.level}>${il(d.text)}</h${d.level}>`,

@@ -230,24 +230,50 @@ export function toMarkdown(nodes, { br = '\\\n' } = {}) {
   return spans(md).size === countSpans(t) ? md : write(t, false, true);
 }
 
+/* A SPAN OF A PAGE (03-12): the coloured word of a heading (« Vision <span class="k">produit</span> »). Read and written
+   only by a page's block editor (opts.spans), in one form: double quotes, only the attributes of a look (class, style,
+   lang, dir, title), its values escaped. Anywhere else a <span> is what it was: a tag a page's text does not take. */
+const SPAN_ATTRS = new Set(['class', 'style', 'lang', 'dir', 'title']);
+const SPAN_OPEN = /^<span(?:\s(?:class|style|lang|dir|title)="[^"<>]*")*>$/;
+export const isSpanTag = (raw) => raw === '</span>' || SPAN_OPEN.test(raw);
+/** Its tags in the order they open and close: each closes one opened before it, none left open. */
+export function spansBalanced(nodes) {
+  let open = 0; let ok = true;
+  const walk = (list) => { for (const x of list) { if (x.t === 'tag' && x.name === 'span') { open += x.raw === '</span>' ? -1 : 1; if (open < 0) ok = false; } if (x.c) walk(x.c); } };
+  walk(nodes); return ok && open === 0;
+}
+const spanOf = (attrs) => {
+  const out = []; const re = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g; let m;
+  const rest = attrs.trim().replace(/\/$/, '');
+  let at = 0;
+  while ((m = re.exec(rest))) {
+    if (rest.slice(at, m.index).trim()) return null;
+    const k = m[1].toLowerCase(); if (!SPAN_ATTRS.has(k)) return null;
+    out.push(` ${k}="${escapeHtml(unescapeHtml(m[2] ?? m[3] ?? m[4] ?? ''))}"`); at = re.lastIndex;
+  }
+  return rest.slice(at).trim() ? null : `<span${out.join('')}>`;
+};
+
 // The links a page accepts (the same rule as Boussole's): http(s), mailto, tel, or a path of the site (no anchors).
 const pageHref = (href) => allowedLink(href, ['web', 'mail', 'tel', 'site']) || null;
 /** Nodes → the HTML a page accepts (<strong>, <em>, <a href>, <br>). Code and math are shown as written; a link a
     page refuses, an image inside the text, a tag keep their text and are named in `lost` (a Set, if given). */
-export function toHtml(nodes, lost = null) {
+export function toHtml(nodes, lost = null, opts = {}) {
   return nodes.map((x) => {
     switch (x.t) {
       case 'text': return escapeHtml(x.v.replace(/\n/g, ' ')); // a wrapped line is a space, as any reader shows it
-      case 'strong': case 'em': return `<${x.t}>${toHtml(x.c, lost)}</${x.t}>`;
+      case 'strong': case 'em': return `<${x.t}>${toHtml(x.c, lost, opts)}</${x.t}>`;
       case 'code': case 'math': return escapeHtml(x.raw);
       case 'br': return '<br>';
-      case 'image': lost?.add(`image ${x.href} inside the text`); return toHtml(x.c, lost);
+      case 'image': lost?.add(`image ${x.href} inside the text`); return toHtml(x.c, lost, opts);
       case 'link': {
         const ok = pageHref(x.href); if (!ok) lost?.add(`link ${x.href}`);
         // a page's link has no title: the link is kept, its title named
         if (ok && x.title) lost?.add(`title of the link ${ok}`);
-        const t = toHtml(x.c, lost); return ok ? `<a href="${escapeHtml(ok)}">${t}</a>` : t;
+        const t = toHtml(x.c, lost, opts); return ok ? `<a href="${escapeHtml(ok)}">${t}</a>` : t;
       }
+      // a page's own coloured word (a <span> with its class or style), kept by a page's block editor (opts.spans)
+      case 'tag': if (opts.spans && isSpanTag(x.raw)) return x.raw; lost?.add(`<${x.name}>`); return '';
       default: lost?.add(`<${x.name}>`); return '';
     }
   }).join('');
@@ -294,7 +320,7 @@ const PAGE_MARKS = { b: 'strong', strong: 'strong', i: 'em', em: 'em' };
 /** The HTML of a page's text → nodes. Only <strong> <b> <em> <i> <a href> <br> count; any other tag keeps its text
     and is named in `lost` (a Set, if given), as is a link a page should not hold. Misnested tags (<b>a <i>b</b> c</i>)
     are read as a browser shows them. */
-export function fromHtml(html, lost = null) {
+export function fromHtml(html, lost = null, opts = {}) {
   const root = []; const stack = []; const opened = { strong: 0, em: 0, a: 0 };
   const list = () => (stack.length ? stack.at(-1).c : root);
   // a link inside a link, or a mark nested too deep, adds nothing: its content goes on where it is
@@ -317,6 +343,10 @@ export function fromHtml(html, lost = null) {
     if (!tag) { if (part) list().push({ t: 'text', v: unescapeHtml(part) }); continue; }
     const [, closing, name, attrs] = tag; const n = name.toLowerCase(); const mark = PAGE_MARKS[n];
     if (n === 'br') list().push({ t: 'br' });
+    else if (n === 'span' && opts.spans) {
+      const raw = closing ? '</span>' : spanOf(attrs);
+      if (raw) list().push({ t: 'tag', name: 'span', raw }); else lost?.add('<span>');
+    }
     else if (closing && (mark || n === 'a')) close(mark ?? 'a');
     else if (mark) open(mark, { t: mark, c: [] });
     else if (n === 'a') {

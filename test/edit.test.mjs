@@ -145,7 +145,8 @@ test('edit: folio convert reads and writes .html', () => {
 test('edit: an HTML page built of boxes (slides, columns, cards): its blocks read inside them, every box kept where it was', () => {
   const deck = '<!doctype html>\n<html><head><style>.slide{display:none}</style></head>\n<body>\n\n<section class="slide on">\n<h1>Vision <span class="k">produit</span></h1>\n<p class="sub">Où on va</p>\n</section>\n\n<section class="slide">\n<h2>Le problème</h2>\n<ul class="big">\n<li><b>Hybride</b> : intrusion</li>\n<li>Droits valides</li>\n</ul>\n</section>\n\n<section class="slide">\n<h2>Pour qui</h2>\n<div class="cols">\n<div class="col"><h3>Défense</h3><p>Administrations</p></div>\n<div class="col warm"><h3>Marques</h3><p><em>à confirmer</em></p></div>\n</div>\n</section>\n\n<div class="nav"><button id="p">‹</button></div>\n<script>go(0)</script>\n</body>\n</html>\n';
   const { blocks } = blocksOf(deck, 'html');
-  assert.deepEqual(blocks.map((b) => b.type), ['raw', 'paragraph', 'header', 'list', 'header', 'header', 'paragraph', 'header', 'paragraph', 'raw', 'raw']);
+  assert.deepEqual(blocks.map((b) => b.type), ['header', 'paragraph', 'header', 'list', 'header', 'header', 'paragraph', 'header', 'paragraph', 'raw', 'raw']);
+  assert.equal(blocks[0].data.text, 'Vision <span class="k">produit</span>', 'its coloured word, kept');
   assert.equal(blocks[1].data.text, 'Où on va');
   assert.deepEqual(blocks[3].data.items, ['**Hybride** : intrusion', 'Droits valides']);
   // kept whole: byte for byte
@@ -160,7 +161,7 @@ test('edit: an HTML page built of boxes (slides, columns, cards): its blocks rea
   // a whole card deleted: its box goes too, the others stay
   const three = edit(deck, 'html', (b) => b.map((_, i) => i).filter((i) => i !== 7 && i !== 8).map((i) => ({ keep: i })));
   assert.ok(!three.includes('col warm') && three.includes('<div class="col"><h3>Défense</h3>') && three.includes('<script>go(0)</script>'));
-  assert.deepEqual(blocksOf(three, 'html').blocks.map((b) => b.type), ['raw', 'paragraph', 'header', 'list', 'header', 'header', 'paragraph', 'raw', 'raw']);
+  assert.deepEqual(blocksOf(three, 'html').blocks.map((b) => b.type), ['header', 'paragraph', 'header', 'list', 'header', 'header', 'paragraph', 'raw', 'raw']);
   // an on… handler on a block, or a class on an image: still raw
   assert.deepEqual(blocksOf('<section><p onclick="x()">a</p><img class="c" src="x.png" alt="x"><p>b</p></section>', 'html').blocks.map((b) => b.type), ['raw', 'raw', 'paragraph']);
   // converting a page (not editing it) reads no box and keeps no class: nothing lost in silence
@@ -171,5 +172,24 @@ test('edit: an HTML page shown as it is, each block it reads marked with its pla
   const page = '<html><body>\n<section class="s"><h1>Vision <span class="k">x</span></h1>\n<p class="sub">Où</p>\n<ul class="big"><li>a</li></ul></section>\n<script>go()</script>\n</body></html>';
   const { html, version } = viewOf(page);
   assert.equal(version, blocksOf(page, 'html').version);
-  assert.equal(html, page.replace('<p class="sub">', '<p data-folio="1" class="sub">').replace('<ul class="big">', '<ul data-folio="2" class="big">'));
+  assert.equal(html, page.replace('<h1>', '<h1 data-folio="0">').replace('<p class="sub">', '<p data-folio="1" class="sub">').replace('<ul class="big">', '<ul data-folio="2" class="big">'));
+});
+
+test('edit: a coloured word of a page (<span class>) is read and written back by its block editor, and nowhere else', async () => {
+  const page = '<body>\n<h1>Vision <span class="k">produit</span></h1>\n<p>Un <span style="color:red" title=\'t\'>mot</span> rouge</p>\n<p>Un <span onclick="x()">piège</span></p>\n</body>\n';
+  const { blocks, version } = blocksOf(page, 'html');
+  assert.deepEqual(blocks.slice(0, 2).map((b) => b.data.text), ['Vision <span class="k">produit</span>', 'Un <span style="color:red" title="t">mot</span> rouge']);
+  assert.equal(blocks[2].type, 'raw', 'a span with a handler: raw, never a block');
+  // changed inside the word, after it: the word keeps its look; the other blocks byte for byte
+  const out = applyBlocks(page, 'html', [{ type: 'header', data: { text: 'Vision <span class="k">produit neuf</span> !', level: 1 }, from: 0 }, { keep: 1 }, { keep: 2 }], version);
+  assert.equal(out, page.replace('<h1>Vision <span class="k">produit</span></h1>', '<h1>Vision <span class="k">produit neuf</span> !</h1>'));
+  // the word taken away: a plain heading
+  assert.match(applyBlocks(page, 'html', [{ type: 'header', data: { text: 'Vision produit', level: 1 }, from: 0 }, { keep: 1 }, { keep: 2 }], version), /<h1>Vision produit<\/h1>/);
+  // never a handler, never a span left open
+  assert.throws(() => applyBlocks(page, 'html', [{ type: 'header', data: { text: 'V <span onclick="x()">p</span>', level: 1 }, from: 0 }, { keep: 1 }, { keep: 2 }], version), /not HTML Folio writes/);
+  assert.throws(() => applyBlocks(page, 'html', [{ type: 'header', data: { text: 'V <span class="k">p', level: 1 }, from: 0 }, { keep: 1 }, { keep: 2 }], version));
+  // a Markdown file: a span is still not Folio's
+  assert.throws(() => applyBlocks('# T\n', 'md', [{ type: 'paragraph', data: { text: 'a <span class="k">b</span>' } }], versionOf('# T\n')), /not HTML Folio writes/);
+  // outside the editor (a page read as blocks, not edited), a span is what it was: raw
+  assert.equal(htmlPieces('<h1>V <span class="k">p</span></h1>').pieces[0].block.type, 'raw');
 });

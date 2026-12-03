@@ -14,7 +14,7 @@ import { parse, serialize, separateLists } from './markdown.mjs';
 import { cleanBlock, cleanInline, blockToMarkdown, overLimit, KINDS, safeHref, safeLink, FRONT_MATTER, splitPipes, decodeRefs } from './blocks.mjs';
 import { addresses, prints, locate, notePrint } from './address.mjs';
 import { svgProblem, inlineTag } from './allow.mjs';
-import { withoutCode } from './inline.mjs';
+import { withoutCode, isSpanTag } from './inline.mjs';
 import { includes } from './latex.mjs';
 
 export const VERSION = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
@@ -279,7 +279,8 @@ const coerced = (one) => {
   }
   return '';
 };
-export const fresh = (input) => {
+// `opts.spans`: a page's block editor, whose text may hold a page's coloured words (<span class="…">, inline.mjs)
+export const fresh = (input, opts = {}) => {
   const given = Array.isArray(input) ? input : [input];
   if (!given.length) throw new Error('give at least one block');
   return given.map((one) => {
@@ -292,7 +293,7 @@ export const fresh = (input) => {
     // the limits first: a text far too long is refused before any scan of its links
     const over = overLimit(one); if (over) throw new Error(`a block is over Folio's limits (${over}): split it`);
     for (const text of strings(one?.data)) {
-      const tag = htmlTags(withoutCode(text)).find((m) => !inlineTag(m[1], m[2]) && !/^<[a-z][a-z0-9+.-]{1,31}:/i.test(m[0])); // an autolink is a link
+      const tag = htmlTags(withoutCode(text)).find((m) => !inlineTag(m[1], m[2]) && !(opts.spans && isSpanTag(m[0])) && !/^<[a-z][a-z0-9+.-]{1,31}:/i.test(m[0])); // an autolink is a link
       if (tag) throw new Error(`the HTML ${tag[0].slice(0, 60)} is not HTML Folio writes: only b, i, em, strong, u, s, sub, sup, br, mark, small, kbd, code, q, without attributes; write a link as [text](address), and a « < » meant as text as \\<`);
     }
     const bad = unsafeLink(one);
