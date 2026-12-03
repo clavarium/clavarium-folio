@@ -51,6 +51,22 @@ export function blocksOf(text, format) {
   return { blocks: listOf(read(t, format)).map(plain), version: versionOf(t) };
 }
 
+/** AN HTML PAGE SHOWN AS IT IS, ITS BLOCKS EDITED IN IT (03-12): a copy of the text with « data-folio="i" » in the
+    opening tag of each block Folio reads (i: its place in blocksOf's list), for a page to show it and find them. The
+    copy is only ever shown, never written: what is saved goes through applyBlocks. */
+export function viewOf(text) {
+  const t = String(text ?? ''); const { pieces } = read(t, 'html');
+  let out = ''; let at = 0;
+  pieces.forEach((p, i) => {
+    if (p.block.type === 'raw') return;
+    const name = /^<[a-zA-Z][a-zA-Z0-9-]*/.exec(t.slice(p.start, p.start + 40));
+    if (!name) return;
+    const cut = p.start + name[0].length;
+    out += `${t.slice(at, cut)} data-folio="${i}"`; at = cut;
+  });
+  return { html: out + t.slice(at), version: versionOf(t) };
+}
+
 /** The list a page sent, checked against the blocks read: [{ keep } | { block, from }]. `opts.root`/`opts.path`: the
     folder and the file, to check its image files as the AI's writes are (checkImages). */
 function checked(list, blocks, format, opts) {

@@ -1,7 +1,7 @@
 // Editing from a page (edit.mjs): kept blocks byte for byte, only what changed is written, raw blocks read-only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blocksOf, applyBlocks, versionOf } from '../server/edit.mjs';
+import { blocksOf, applyBlocks, versionOf, viewOf } from '../server/edit.mjs';
 import { htmlPieces } from '../server/html.mjs';
 import { run } from '../bin/folio.mjs';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -165,4 +165,11 @@ test('edit: an HTML page built of boxes (slides, columns, cards): its blocks rea
   assert.deepEqual(blocksOf('<section><p onclick="x()">a</p><img class="c" src="x.png" alt="x"><p>b</p></section>', 'html').blocks.map((b) => b.type), ['raw', 'raw', 'paragraph']);
   // converting a page (not editing it) reads no box and keeps no class: nothing lost in silence
   assert.deepEqual(htmlPieces('<div class="x"><p class="y">a</p></div>').pieces.map((p) => p.block.type), ['raw']);
+});
+
+test('edit: an HTML page shown as it is, each block it reads marked with its place (never written)', () => {
+  const page = '<html><body>\n<section class="s"><h1>Vision <span class="k">x</span></h1>\n<p class="sub">Où</p>\n<ul class="big"><li>a</li></ul></section>\n<script>go()</script>\n</body></html>';
+  const { html, version } = viewOf(page);
+  assert.equal(version, blocksOf(page, 'html').version);
+  assert.equal(html, page.replace('<p class="sub">', '<p data-folio="1" class="sub">').replace('<ul class="big">', '<ul data-folio="2" class="big">'));
 });

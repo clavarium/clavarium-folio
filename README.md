@@ -98,6 +98,10 @@ they were, a block's own `class`, `id`, `style`, `lang`, `dir` or `title` is kep
 goes in the box of the one before it, and a box whose blocks are all deleted goes with them. Only when editing:
 converting a page reads no box and keeps no class, so that nothing is lost in silence.
 
+`viewOf(text)` gives a copy of an HTML page with `data-folio="i"` in the opening tag of each block it reads (i: its
+place in the list), for a page to show the file as it is and let its blocks be written in place; the copy is only
+shown, never written: a change is saved by `applyBlocks`.
+
 ## Images
 
 An image block holds a link; its file lives in `images/` beside the document, one folder shared by the documents
