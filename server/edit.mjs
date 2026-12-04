@@ -13,7 +13,7 @@
 // A raw block (what Folio does not understand) is shown read-only: it may be kept, moved or deleted, never made nor
 // changed from a page. New blocks are checked as the AI's writes are (fresh: cleanBlock, the allowlists).
 import { createHash } from 'node:crypto';
-import { parse } from './markdown.mjs';
+import { parse, noteMatch, noteLines } from './markdown.mjs';
 import { texPieces, blockToLatex } from './latex.mjs';
 import { fromEditorJs, toEditorJs } from './editorjs.mjs';
 import { htmlPieces, blockToHtml } from './html.mjs';
@@ -33,7 +33,7 @@ function read(text, format) {
     const start = m ? m.index + '\\begin{document}'.length : 0; const end = m ? start + m[1].length : text.length;
     return { start, end, pieces: texPieces(text.slice(start, end)).map((p) => ({ ...p, start: p.start + start, end: p.end + start })) };
   }
-  if (format === 'html') return htmlPieces(text, { edit: true });
+  if (format === 'html') { const r = htmlPieces(text, { edit: true }); return { ...r, pieces: r.pieces.filter((p) => !(p.block.type === 'raw' && noteMatch(text.slice(p.start, p.end).trim()))) }; }
   if (format === 'json') {
     let page; try { page = JSON.parse(text); } catch { page = null; }
     if (!page || typeof page !== 'object' || !Array.isArray(page.blocks)) throw new Error('this is not the JSON of a page (Editor.js): no list of blocks');
@@ -43,6 +43,30 @@ function read(text, format) {
   }
   throw new Error(`the format is one of ${FORMATS.join(', ')}`);
 }
+/* NOTES IN A LATEX OR HTML FILE (04-12): comment lines just before their block, as in Markdown: « % note Ann : … »
+   (LaTeX), « <!-- note Ann : … --> » (HTML); « réponse » lines follow their note. → the notes of a gap, and which of
+   its lines they are. */
+const TEX_NOTE = /^%[^\S\n]*(note|réponse)\s([^:\n]*):(.*)$/;
+const noteOf = (line, format) => { const t = line.trim(); if (format === 'tex') { const m = TEX_NOTE.exec(t); return m ? [t, m[1], m[2].trim(), m[3].trim()] : null; } return noteMatch(t); };
+function gapNotes(gap, format) {
+  const notes = []; const used = new Set();
+  gap.split('\n').forEach((l, k) => {
+    const m = noteOf(l, format); if (!m) return;
+    if (m[1] === 'note') { notes.push({ author: m[2], text: m[3], replies: [] }); used.add(k); }
+    else if (notes.length) { notes.at(-1).replies.push({ author: m[2], text: m[3] }); used.add(k); }
+  });
+  return { notes, used };
+}
+const commentOne = (s) => String(s).replace(/\s*[\r\n]+\s*/g, ' ').trim();
+const noteText = (notes, format) => (format === 'tex' ? notes.flatMap((n) => [`% note ${commentOne(n.author)} : ${commentOne(n.text)}`, ...(n.replies ?? []).map((r) => `% réponse ${commentOne(r.author)} : ${commentOne(r.text)}`)]) : noteLines(notes));
+// a gap with its notes replaced: its other lines as they were, the notes last, at the block's indentation
+function withNotes(gap, notes, format) {
+  const { used } = gapNotes(gap, format);
+  const kept = gap.split('\n').filter((_, k) => !used.has(k)).join('\n');
+  if (!notes.length) return kept;
+  const indent = /[^\S\n]*$/.exec(kept)[0]; const body = kept.slice(0, kept.length - indent.length);
+  return `${body}${body && !body.endsWith('\n') ? '\n' : ''}${noteText(notes, format).map((l) => `${indent}${l}\n`).join('')}${indent}`;
+}
 const listOf = (r) => r.doc?.blocks ?? r.blocks ?? r.pieces.map((p) => p.block);
 
 /** A text → its blocks and its version. */
@@ -50,7 +74,11 @@ export function blocksOf(text, format) {
   const t = String(text ?? '');
   // a Markdown block's notes (04-12): given with it, for a page to show them under it
   const one = (b) => (format === 'md' && b.notes?.length ? { ...plain(b), notes: b.notes.map(noteOut) } : plain(b));
-  return { blocks: listOf(read(t, format)).map(one), version: versionOf(t) };
+  const r = read(t, format);
+  if (format === 'tex' || format === 'html') {
+    return { blocks: r.pieces.map((p, i) => { const { notes } = gapNotes(t.slice(i ? r.pieces[i - 1].end : r.start, p.start), format); return notes.length ? { ...plain(p.block), notes: notes.map(noteOut) } : plain(p.block); }), version: versionOf(t) };
+  }
+  return { blocks: listOf(r).map(one), version: versionOf(t) };
 }
 const noteOut = (n) => ({ author: n.author, text: n.text, ...(n.replies?.length ? { replies: n.replies.map((r) => ({ author: r.author, text: r.text })) } : {}) });
 /* The notes a page sent for a block: [{ author, text, replies: [{ author, text }] }], each text on one line in the file. */
@@ -149,7 +177,7 @@ function checked(list, blocks, format, opts) {
     seen.add(i); return i;
   };
   const out = list.map((item) => {
-    const notes = item?.notes === undefined ? undefined : format === 'md' ? notesIn(item.notes) : (() => { throw new Error('notes are written only in a Markdown file'); })();
+    const notes = item?.notes === undefined ? undefined : format !== 'json' ? notesIn(item.notes) : (() => { throw new Error("a page's notes are kept beside it, never in its JSON"); })();
     if (item?.keep !== undefined) return { keep: index(item.keep, 'keep'), notes };
     if (item?.type === 'raw') throw new Error('a raw block is kept as it is: it cannot be made or changed from a page (edit it as text)');
     // a page's headings are of level 2 to 4: a level 1 is refused, never moved in silence
@@ -203,7 +231,7 @@ export function applyBlocks(text, format, list, version, opts = {}) {
     const was = /^<([a-zA-Z0-9]+)/.exec(open)[1].toLowerCase(); const now = /^<([a-zA-Z0-9]+)[^>]*>/.exec(html);
     return now && now[1].toLowerCase() === was ? open + html.slice(now[0].length) : html;
   };
-  if (r.nested) return readsBack(boxed(t, r, items, render), format, items, pieces);
+  if (r.nested) return readsBack(boxed(t, r, items, render, format), format, items, pieces);
   const lead = (i) => t.slice(i ? pieces[i - 1].end : r.start, pieces[i].start);
   // the first block takes the spacing the file had before its first block
   const edge = pieces.length ? /^\s*/.exec(lead(0))[0] : r.start ? '\n' : '';
@@ -216,6 +244,7 @@ export function applyBlocks(text, format, list, version, opts = {}) {
     // (a block changed in its place, of the same type, keeps its spacing)
     const inPlace = prev === i - 1 && (x.keep !== undefined || x.block.type === pieces[i].block.type);
     if (i != null && k && !inPlace && !/\n[^\S\n]*\n/.test(before)) before = `\n\n${before.trimStart()}`;
+    if (x.notes) before = withNotes(before, x.notes, format);
     out += before + (x.keep !== undefined ? t.slice(pieces[i].start, pieces[i].end) : render(x.block, x.from));
     prev = i ?? null;
   });
@@ -234,7 +263,7 @@ function readsBack(out, format, items, pieces) {
    between them. The blocks that keep their order (the longest run of them in the file's order) stay in their own
    slot; one moved or new goes right after the block before it in the list, in that block's box (the first ones of the
    list, before the first that stayed). A deleted block leaves its box as it was. */
-function boxed(t, r, items, render) {
+function boxed(t, r, items, render, format) {
   const { pieces } = r; const n = pieces.length;
   const origin = items.map((x) => x.keep ?? x.from ?? null);
   // the longest run of original places in increasing order (patience sorting), by item
@@ -260,11 +289,17 @@ function boxed(t, r, items, render) {
   const cut = (a, z) => { let text = ''; let at = a; for (const b of gone.filter((g) => g.end > a && g.start < z).sort((x, y) => x.start - y.start)) { if (b.start > at) text += t.slice(at, b.start); at = Math.max(at, b.end); } return text + (at < z ? t.slice(at, z) : ''); };
   const gap = (j) => cut(j ? pieces[j - 1].end : r.start, j < n ? pieces[j].start : r.end);
   let out = t.slice(0, r.start);
+  // a block's notes go with it (the gap before it, in the file, holds them): a gap whose first block is no longer its
+  // own loses them; each block that moved or is new gets its own written before it
+  const own = (x) => { if (x.notes) return x.notes; const o = x.keep ?? x.from; return o == null ? [] : gapNotes(t.slice(o ? pieces[o - 1].end : r.start, pieces[o].start), format).notes; };
   for (let j = 0; j < slots; j += 1) {
-    const g = n ? gap(j) : t.slice(r.start, r.end); out += g;
+    let g = n ? gap(j) : t.slice(r.start, r.end);
+    const head = bySlot[j][0];
+    if (n && !(head && (head.keep ?? head.from) === j && !head.notes)) g = withNotes(g, head ? own(head) : [], format);
+    out += g;
     const indent = /\n([^\S\n]*)$/.exec(g)?.[1] ?? '';
     bySlot[j].forEach((x, k) => {
-      if (k) out += `\n${indent}`;
+      if (k) { out += `\n${indent}`; for (const l of noteText(own(x), format)) out += `${l}\n${indent}`; }
       out += x.keep !== undefined ? t.slice(pieces[x.keep].start, pieces[x.keep].end) : render(x.block, x.from).replace(/\n/g, `\n${indent}`);
     });
   }

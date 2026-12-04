@@ -233,7 +233,7 @@ test('edit: the notes of a Markdown block read, answered, added, removed; the re
   // refused: an empty text, notes in another format
   assert.throws(() => applyBlocks(md, 'md', [{ keep: 0, notes: [{ author: 'Toi', text: ' ' }] }, { keep: 1 }, { keep: 2 }], version), /a note's text/);
   const html = '<body><p>Un.</p></body>';
-  assert.throws(() => applyBlocks(html, 'html', [{ keep: 0, notes: [] }], versionOf(html)), /only in a Markdown file/);
+  assert.equal(applyBlocks(html, 'html', [{ keep: 0, notes: [] }], versionOf(html)), html);
 });
 
 test('edit: a plain LaTeX tabular is a table to edit; one with more (\\multicolumn) stays raw', () => {
@@ -245,4 +245,30 @@ test('edit: a plain LaTeX tabular is a table to edit; one with more (\\multicolu
   assert.equal(applyBlocks(tex, 'tex', [{ keep: 0 }, { keep: 1 }], version), tex);
   const out = applyBlocks(tex, 'tex', [{ type: 'table', data: { ...blocks[0].data, content: [['A', 'B'], ['1', '2b']] }, from: 0 }, { keep: 1 }], version);
   assert.deepEqual(blocksOf(out, 'tex').blocks[0].data.content, [['A', 'B'], ['1', '2b']]);
+});
+
+test('edit: notes of a LaTeX or HTML file are comment lines before their block; they move with it, a new one is written', () => {
+  const html = '<!doctype html>\n<html><body>\n<!-- note Toi : vérifier -->\n<!-- réponse IA : vu -->\n<h2>Titre</h2>\n<p>Un.</p>\n</body></html>\n';
+  const tex = '\\documentclass{article}\n\\begin{document}\n% note Toi : vérifier\n% réponse IA : vu\n\\section{Titre}\n\nUn.\n\\end{document}\n';
+  for (const [f, text, line] of [['html', html, '<!-- note Toi : nouvelle -->'], ['tex', tex, '% note Toi : nouvelle']]) {
+    const { blocks, version } = blocksOf(text, f);
+    assert.deepEqual(blocks.map((b) => b.type), ['header', 'paragraph'], f);
+    assert.deepEqual(blocks[0].notes, [{ author: 'Toi', text: 'vérifier', replies: [{ author: 'IA', text: 'vu' }] }], f);
+    assert.equal(applyBlocks(text, f, [{ keep: 0 }, { keep: 1 }], version), text, f);
+    const added = applyBlocks(text, f, [{ keep: 0 }, { keep: 1, notes: [{ author: 'Toi', text: 'nouvelle' }] }], version);
+    assert.ok(added.includes(`${line}\n`), added);
+    assert.deepEqual(blocksOf(added, f).blocks[1].notes, [{ author: 'Toi', text: 'nouvelle' }], f);
+    // moved: its notes with it; removed: gone
+    const moved = blocksOf(applyBlocks(text, f, [{ keep: 1 }, { keep: 0 }], version), f).blocks;
+    assert.equal(moved[1].notes[0].text, 'vérifier', f);
+    const gone = applyBlocks(text, f, [{ keep: 0, notes: [] }, { keep: 1 }], version);
+    assert.ok(!gone.includes('vérifier') && !gone.includes('vu'), gone);
+  }
+  // in a page of boxes, a note moved with its block into another box
+  const cards = '<body>\n<div class="c"><h3>A</h3><!-- note X : a --><p>a</p></div>\n<div class="c"><h3>B</h3><p>b</p></div>\n</body>\n';
+  const r = blocksOf(cards, 'html');
+  const out = applyBlocks(cards, 'html', [{ keep: 0 }, { keep: 2 }, { keep: 3 }, { keep: 1 }], r.version);
+  const back = blocksOf(out, 'html').blocks;
+  assert.deepEqual(back.map((b) => b.notes?.[0]?.text ?? null), [null, null, null, 'a'], out);
+  assert.throws(() => applyBlocks('{"blocks":[{"type":"paragraph","data":{"text":"a"}}]}', 'json', [{ keep: 0, notes: [] }], versionOf('{"blocks":[{"type":"paragraph","data":{"text":"a"}}]}')), /beside/);
 });
