@@ -38,7 +38,7 @@ test('edit: a list that keeps every block in order gives the text back, byte for
 test('edit: blocks read in each format, the rest raw', () => {
   const types = (text, f) => blocksOf(text, f).blocks.map((b) => b.type);
   assert.deepEqual(types(MD, 'md'), ['raw', 'header', 'paragraph', 'list', 'raw', 'table']);
-  assert.deepEqual(types(TEX, 'tex'), ['raw', 'header', 'paragraph', 'paragraph', 'raw', 'list', 'formule']);
+  assert.deepEqual(types(TEX, 'tex'), ['raw', 'header', 'paragraph', 'paragraph', 'table', 'list', 'formule']);
   // (a block inside a box of the page, the div, is read too: 03-12)
   assert.deepEqual(types(HTML, 'html'), ['header', 'paragraph', 'raw', 'paragraph', 'list', 'raw', 'table', 'delimiter']);
   assert.deepEqual(types(JSON_PAGE, 'json'), ['header', 'paragraph', 'raw', 'list']);
@@ -234,4 +234,15 @@ test('edit: the notes of a Markdown block read, answered, added, removed; the re
   assert.throws(() => applyBlocks(md, 'md', [{ keep: 0, notes: [{ author: 'Toi', text: ' ' }] }, { keep: 1 }, { keep: 2 }], version), /a note's text/);
   const html = '<body><p>Un.</p></body>';
   assert.throws(() => applyBlocks(html, 'html', [{ keep: 0, notes: [] }], versionOf(html)), /only in a Markdown file/);
+});
+
+test('edit: a plain LaTeX tabular is a table to edit; one with more (\\multicolumn) stays raw', () => {
+  const tex = '\\begin{document}\n\\begin{tabular}{lr}\n\\hline\nA & B \\\\\n\\hline\n1 & 2 \\\\\n\\hline\n\\end{tabular}\n\n\\begin{tabular}{ll}\n\\multicolumn{2}{c}{X} \\\\\n\\end{tabular}\n\\end{document}\n';
+  const { blocks, version } = blocksOf(tex, 'tex');
+  assert.deepEqual(blocks.map((b) => b.type), ['table', 'raw']);
+  assert.deepEqual(blocks[0].data, { withHeadings: true, content: [['A', 'B'], ['1', '2']], align: ['l', 'r'] });
+  // kept, byte for byte; changed, written as Folio writes a table, and read back the same
+  assert.equal(applyBlocks(tex, 'tex', [{ keep: 0 }, { keep: 1 }], version), tex);
+  const out = applyBlocks(tex, 'tex', [{ type: 'table', data: { ...blocks[0].data, content: [['A', 'B'], ['1', '2b']] }, from: 0 }, { keep: 1 }], version);
+  assert.deepEqual(blocksOf(out, 'tex').blocks[0].data.content, [['A', 'B'], ['1', '2b']]);
 });

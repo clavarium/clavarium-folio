@@ -2,7 +2,7 @@
 //
 // Writing gives a clean, ordinary LaTeX document, or a fragment (no preamble) for a file a master \input's.
 // Reading understands a short list, as allow.mjs lists what it lets through: sections, paragraphs, itemize and
-// enumerate, display math, and in a text \textbf \emph \texttt \href \url and math. Anything else (a table, a figure,
+// enumerate, display math (and, in the editor, a plain tabular), and in a text \textbf \emph \texttt \href \url and math. Anything else (a table, a figure,
 // a quote, an accent command, \cite…) is kept as raw LaTeX, never interpreted: in the Markdown it is a ```latex
 // block, and written back to .tex it is the same source, byte for byte.
 //
@@ -215,7 +215,7 @@ function chunks(body) {
 const inner = (src, name) => src.replace(new RegExp(`^\\s*\\\\begin\\{${name.replace('*', '\\*')}\\}`), '').replace(new RegExp(`\\\\end\\{${name.replace('*', '\\*')}\\}\\s*$`), '');
 const lines = (x) => x.split('\n').map((l) => l.trim()).join('\n').trim();
 
-function chunkToBlock(c, lost) {
+function chunkToBlock(c, lost, edit = false) {
   if (c.kind === 'folio') {
     // Folio's own block: its Markdown, read back; kept only if the visible part is still what Folio writes from it (a
     // hand edit of the visible text is never thrown away: the block is then kept as raw LaTeX, and named)
@@ -240,13 +240,33 @@ function chunkToBlock(c, lost) {
     const start = body.match(/^\s*\\setcounter\{enumi\}\{(-?\d+)\}/); const items = listItems(start ? body.slice(start[0].length) : body);
     if (items.length && items.every((x) => x)) b = cleanBlock({ type: 'list', data: { style: c.name === 'enumerate' ? 'ordered' : 'unordered', items, ...(start ? { start: Number(start[1]) + 1 } : {}) } });
   }
+  // in the editor only (texPieces), a plain tabular written by hand (04-12): rows split by \\, cells by &, \hline lines; anything more
+  // (\multicolumn, a nested environment, an optional row space) stays raw. Written back, a table changed takes
+  // Folio's form (its Markdown in % folio: lines), as any table does.
+  if (edit && c.name === 'tabular') {
+    const spec = c.src.match(/^\\begin\{tabular\}\{([lcr|\s]+)\}/);
+    const rest = spec ? c.src.slice(spec[0].length).replace(/\\end\{tabular\}\s*$/, '') : '';
+    if (spec && !/\\begin\{|\\multi|\\\\\s*\[|\\cline/.test(rest)) {
+      const lines = rest.split(/\\\\/).map((x) => x.trim());
+      const last = lines.pop(); const rows = []; let headed = false;
+      if (/^(\\hline\s*)*$/.test(last)) {
+        for (const [k, l] of lines.entries()) {
+          if (k === 1 && /^\s*\\hline/.test(l)) headed = true;
+          rows.push(l.replace(/^(\s*\\hline)+\s*/, '').split('&').map((x) => latexToInline(x.trim(), lost)));
+        }
+        const width = rows[0]?.length;
+        const align = spec[1].replace(/[|\s]/g, '').split('');
+        if (rows.length && rows.every((r) => r.length === width) && align.length === width) b = cleanBlock({ type: 'table', data: { withHeadings: headed || rows.length > 1, content: rows, ...(align.some((a) => a !== 'l') ? { align } : {}) } });
+      }
+    }
+  }
   return b ?? rawLatex(c.src);
 }
 
 /** A LaTeX body → its blocks, each with its [start, end) in `body` (notes and blank lines are between them). A piece
     read with something left out (an unsafe link…) is raw here: an editor could not write it back whole. */
 export const texPieces = (body) => chunks(body).filter((c) => c.kind !== 'note').map((c) => {
-  const lost = new Set(); const b = chunkToBlock(c, lost);
+  const lost = new Set(); const b = chunkToBlock(c, lost, true);
   return { start: c.start, end: c.end, block: lost.size ? rawLatex(c.src) : { type: b.type, data: b.data } };
 });
 
