@@ -1,7 +1,7 @@
 // Editing from a page (edit.mjs): kept blocks byte for byte, only what changed is written, raw blocks read-only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blocksOf, applyBlocks, versionOf, viewOf } from '../server/edit.mjs';
+import { blocksOf, applyBlocks, versionOf, viewOf, boxesOf, applyBox } from '../server/edit.mjs';
 import { htmlPieces } from '../server/html.mjs';
 import { run } from '../bin/folio.mjs';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -192,4 +192,28 @@ test('edit: a coloured word of a page (<span class>) is read and written back by
   assert.throws(() => applyBlocks('# T\n', 'md', [{ type: 'paragraph', data: { text: 'a <span class="k">b</span>' } }], versionOf('# T\n')), /not HTML Folio writes/);
   // outside the editor (a page read as blocks, not edited), a span is what it was: raw
   assert.equal(htmlPieces('<h1>V <span class="k">p</span></h1>').pieces[0].block.type, 'raw');
+});
+
+test('edit: a repeated box of a page (a card, a slide) copied, moved, removed; the rest byte for byte', () => {
+  const page = '<body>\n<section class="slide on">\n<h2>Un</h2>\n<div class="cols">\n  <div class="col"><h3>A</h3><p>a</p></div>\n  <div class="col warm"><h3>B</h3><p>b</p></div>\n</div>\n</section>\n<section class="slide">\n<h2>Deux</h2>\n</section>\n<div class="nav"><button>›</button></div>\n</body>\n';
+  const boxes = boxesOf(page); const v = versionOf(page);
+  assert.deepEqual(boxes.map((b) => [b.tag, b.class, b.parent, b.repeated]), [['section', 'slide', -1, true], ['div', 'cols', 0, false], ['div', 'col', 1, true], ['div', 'col', 1, true], ['section', 'slide', -1, true]]);
+  // its view marks each repeated box
+  assert.equal((viewOf(page).html.match(/data-folio-box=/g) ?? []).length, 4);
+  // a card copied right after it, with its indentation
+  const c = applyBox(page, 2, 'copy', v);
+  assert.equal(c.text, page.replace('<div class="col"><h3>A</h3><p>a</p></div>\n', '<div class="col"><h3>A</h3><p>a</p></div>\n  <div class="col"><h3>A</h3><p>a</p></div>\n'));
+  assert.equal(c.box, 3);
+  // the second card moved up: the two swapped, what is between them kept
+  assert.equal(applyBox(page, 3, 'up', v).text, page.replace('<div class="col"><h3>A</h3><p>a</p></div>\n  <div class="col warm"><h3>B</h3><p>b</p></div>', '<div class="col warm"><h3>B</h3><p>b</p></div>\n  <div class="col"><h3>A</h3><p>a</p></div>'));
+  // the first slide moved down: after the second
+  const d = applyBox(page, 0, 'down', v);
+  assert.ok(d.text.indexOf('<h2>Deux</h2>') < d.text.indexOf('<h2>Un</h2>'));
+  assert.equal(boxesOf(d.text)[d.box].start, d.text.indexOf('<section class="slide on">'));
+  // a card removed, its line with it
+  assert.equal(applyBox(page, 3, 'remove', v).text, page.replace('\n  <div class="col warm"><h3>B</h3><p>b</p></div>', ''));
+  // refused: a box that is not repeated, the first moved up, an old version
+  assert.throws(() => applyBox(page, 1, 'copy', v), /not one of a kind repeated/);
+  assert.throws(() => applyBox(page, 2, 'up', v), /already the first/);
+  assert.throws(() => applyBox(page, 2, 'copy', 'old'), /changed since/);
 });

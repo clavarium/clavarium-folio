@@ -56,15 +56,68 @@ export function blocksOf(text, format) {
     copy is only ever shown, never written: what is saved goes through applyBlocks. */
 export function viewOf(text) {
   const t = String(text ?? ''); const { pieces } = read(t, 'html');
+  // where each mark goes: a block's « data-folio="i" », a repeated box's « data-folio-box="k" » (boxesOf)
+  const marks = [];
+  pieces.forEach((p, i) => { if (p.block.type !== 'raw') marks.push([p.start, ` data-folio="${i}"`]); });
+  boxesOf(t).forEach((b, k) => { if (b.repeated) marks.push([b.start, ` data-folio-box="${k}"`]); });
   let out = ''; let at = 0;
-  pieces.forEach((p, i) => {
-    if (p.block.type === 'raw') return;
-    const name = /^<[a-zA-Z][a-zA-Z0-9-]*/.exec(t.slice(p.start, p.start + 40));
-    if (!name) return;
-    const cut = p.start + name[0].length;
-    out += `${t.slice(at, cut)} data-folio="${i}"`; at = cut;
-  });
+  for (const [start, mark] of marks.sort((a, b) => a[0] - b[0])) {
+    const name = /^<[a-zA-Z][a-zA-Z0-9-]*/.exec(t.slice(start, start + 40));
+    if (!name) continue;
+    const cut = start + name[0].length;
+    out += `${t.slice(at, cut)}${mark}`; at = cut;
+  }
   return { html: out + t.slice(at), version: versionOf(t) };
+}
+
+/** THE BOXES OF A PAGE (04-12, « macro-blocks »): each box holding blocks (a slide, a card, a column), in the order of
+    the file: its [start, end), its tag and first class (its kind: « slide » for « slide on », « col » for « col warm »),
+    the box it is in (`parent`, -1: none), and whether it is REPEATED (another box of the same tag and first class in
+    the same parent: a card among cards, a slide among slides). */
+export function boxesOf(text) {
+  const t = String(text ?? '');
+  const list = htmlPieces(t, { edit: true }).boxes.slice().sort((a, b) => a.start - b.start).map((b) => {
+    const open = /^<([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/.exec(t.slice(b.start, Math.min(b.end, b.start + 2000)));
+    const cls = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(open?.[2] ?? '');
+    return { start: b.start, end: b.end, tag: (open?.[1] ?? '').toLowerCase(), class: (cls?.[1] ?? cls?.[2] ?? cls?.[3] ?? '').trim().split(/\s+/)[0] };
+  });
+  list.forEach((b, k) => {
+    let parent = -1;
+    for (let j = 0; j < list.length; j++) if (j !== k && list[j].start < b.start && list[j].end >= b.end && (parent < 0 || list[j].start > list[parent].start)) parent = j;
+    b.parent = parent;
+  });
+  const key = (b) => `${b.parent}|${b.tag}|${b.class}`; const counts = new Map();
+  for (const b of list) counts.set(key(b), (counts.get(key(b)) ?? 0) + 1);
+  return list.map((b) => ({ ...b, repeated: counts.get(key(b)) > 1 }));
+}
+
+/** One repeated box copied (right after it), moved before or after the box of its kind next to it, or removed (never the
+    last of its kind). The text around and inside stays byte for byte. Refused when `version` is not the text's.
+    Gives the new text and the place of the box in boxesOf's new list (the copy, the one moved; -1 when removed). */
+export function applyBox(text, k, op, version) {
+  const t = String(text ?? '');
+  if (version !== versionOf(t)) throw new Error('the file changed since it was read: read it again; nothing was written');
+  const list = boxesOf(t); const b = list[k];
+  if (!Number.isInteger(k) || !b) throw new Error(`box ${k} is not a box of the page`);
+  if (!b.repeated) throw new Error(`box ${k} is not one of a kind repeated (a card, a slide): it is copied or moved with the page's text`);
+  const kin = list.filter((x) => x.parent === b.parent && x.tag === b.tag && x.class === b.class);
+  const at = kin.indexOf(b); const src = t.slice(b.start, b.end);
+  // the spacing before a box: from the end of the line before it (its indentation)
+  const gapOf = (x) => { let i = x.start; while (i > 0 && /[^\S\n]/.test(t[i - 1])) i -= 1; return t[i - 1] === '\n' ? t.slice(i - 1, x.start) : t.slice(i, x.start); };
+  let out; let pos;
+  if (op === 'copy') { const gap = gapOf(b); out = t.slice(0, b.end) + gap + src + t.slice(b.end); pos = b.end + gap.length; }
+  else if (op === 'up' || op === 'down') {
+    const o = kin[op === 'up' ? at - 1 : at + 1];
+    if (!o) throw new Error(`box ${k} is already the ${op === 'up' ? 'first' : 'last'} of its kind`);
+    const [x, y] = op === 'up' ? [o, b] : [b, o];
+    out = t.slice(0, x.start) + t.slice(y.start, y.end) + t.slice(x.end, y.start) + t.slice(x.start, x.end) + t.slice(y.end);
+    pos = op === 'up' ? x.start : x.start + (y.end - y.start) + (y.start - x.end);
+  } else if (op === 'remove') {
+    if (kin.length < 2) throw new Error('the last box of its kind is kept: change its text instead');
+    const gap = gapOf(b); out = t.slice(0, b.start - gap.length) + t.slice(b.end); pos = -1;
+  } else throw new Error('a box is copied, moved up or down, or removed (op: copy, up, down, remove)');
+  const now = boxesOf(out);
+  return { text: out, box: pos < 0 ? -1 : now.findIndex((x) => x.start === pos) };
 }
 
 /** The list a page sent, checked against the blocks read: [{ keep } | { block, from }]. `opts.root`/`opts.path`: the

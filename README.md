@@ -100,6 +100,12 @@ block's text (`<span class="…">`, with only `class`, `style`, `lang`, `dir` or
 tag and written back the same; a span with anything else keeps its block raw. Only when editing:
 converting a page reads no box and keeps no class, so that nothing is lost in silence.
 
+`boxesOf(text)` lists the boxes of an HTML page that hold blocks (a slide, a card, a column): where each is, its tag and
+first class, the box it is in, and whether it is repeated (another of the same tag and first class beside it: a card
+among cards, a slide among slides). `applyBox(text, k, op, version)` copies a repeated box right after itself, moves it
+before or after the one of its kind next to it, or removes it (never the last of its kind); everything else stays byte
+for byte. `viewOf` marks each repeated box with `data-folio-box="k"`.
+
 `viewOf(text)` gives a copy of an HTML page with `data-folio="i"` in the opening tag of each block it reads (i: its
 place in the list), for a page to show the file as it is and let its blocks be written in place; the copy is only
 shown, never written: a change is saved by `applyBlocks`.
