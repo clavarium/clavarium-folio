@@ -1,6 +1,6 @@
 {
   "name": "clavarium-folio",
-  "version": "0.1.4-next.1",
+  "version": "0.1.4",
   "description": "Clavarium Folio: Markdown documents an AI agent edits block by block (an MCP server and a command), read and written as Markdown, LaTeX and Editor.js pages without loss. No dependency.",
   "license": "MIT",
   "homepage": "https://github.com/clavarium/clavarium-folio#readme",
