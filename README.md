@@ -100,6 +100,8 @@ block's text (`<span class="…">`, with only `class`, `style`, `lang`, `dir` or
 tag and written back the same; a span with anything else keeps its block raw. Only when editing:
 converting a page reads no box and keeps no class, so that nothing is lost in silence.
 
+A Markdown block's notes come with it from `blocksOf` (`notes: [{ author, text, replies }]`); a page sends them back on an item (`{ keep: i, notes }` or a changed block) to answer, add or remove them; without `notes` they stay as they are.
+
 `boxesOf(text)` lists the boxes of an HTML page that hold blocks (a slide, a card, a column): where each is, its tag and
 first class, the box it is in, and whether it is repeated (another of the same tag and first class beside it: a card
 among cards, a slide among slides). `applyBox(text, k, op, version)` copies a repeated box right after itself, moves it

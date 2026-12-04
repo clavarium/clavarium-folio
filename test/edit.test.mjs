@@ -217,3 +217,21 @@ test('edit: a repeated box of a page (a card, a slide) copied, moved, removed; t
   assert.throws(() => applyBox(page, 2, 'up', v), /already the first/);
   assert.throws(() => applyBox(page, 2, 'copy', 'old'), /changed since/);
 });
+
+test('edit: the notes of a Markdown block read, answered, added, removed; the rest byte for byte', () => {
+  const md = '# Titre\n\n<!-- note Toi : source, les statuts 2024 -->\nUn paragraphe.\n\nDeux.\n';
+  const { blocks, version } = blocksOf(md, 'md');
+  assert.deepEqual(blocks[1].notes, [{ author: 'Toi', text: 'source, les statuts 2024' }]);
+  assert.equal(blocks[0].notes, undefined);
+  // a reply added to it, a note added on « Deux. »
+  const out = applyBlocks(md, 'md', [{ keep: 0 }, { keep: 1, notes: [{ ...blocks[1].notes[0], replies: [{ author: 'IA', text: 'vu,\nmerci' }] }] }, { keep: 2, notes: [{ author: 'Toi', text: 'à relire' }] }], version);
+  assert.equal(out, '# Titre\n\n<!-- note Toi : source, les statuts 2024 -->\n<!-- réponse IA : vu, merci -->\nUn paragraphe.\n\n<!-- note Toi : à relire -->\nDeux.\n');
+  // removed, and a block changed keeps its notes unless told
+  const back = blocksOf(out, 'md');
+  assert.equal(applyBlocks(out, 'md', [{ keep: 0 }, { keep: 1, notes: [] }, { keep: 2 }], back.version), '# Titre\n\nUn paragraphe.\n\n<!-- note Toi : à relire -->\nDeux.\n');
+  assert.match(applyBlocks(out, 'md', [{ keep: 0 }, { keep: 1 }, { type: 'paragraph', data: { text: 'Trois.' }, from: 2 }], back.version), /<!-- note Toi : à relire -->\nTrois\.\n$/);
+  // refused: an empty text, notes in another format
+  assert.throws(() => applyBlocks(md, 'md', [{ keep: 0, notes: [{ author: 'Toi', text: ' ' }] }, { keep: 1 }, { keep: 2 }], version), /a note's text/);
+  const html = '<body><p>Un.</p></body>';
+  assert.throws(() => applyBlocks(html, 'html', [{ keep: 0, notes: [] }], versionOf(html)), /only in a Markdown file/);
+});

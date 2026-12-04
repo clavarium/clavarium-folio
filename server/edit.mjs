@@ -48,7 +48,25 @@ const listOf = (r) => r.doc?.blocks ?? r.blocks ?? r.pieces.map((p) => p.block);
 /** A text → its blocks and its version. */
 export function blocksOf(text, format) {
   const t = String(text ?? '');
-  return { blocks: listOf(read(t, format)).map(plain), version: versionOf(t) };
+  // a Markdown block's notes (04-12): given with it, for a page to show them under it
+  const one = (b) => (format === 'md' && b.notes?.length ? { ...plain(b), notes: b.notes.map(noteOut) } : plain(b));
+  return { blocks: listOf(read(t, format)).map(one), version: versionOf(t) };
+}
+const noteOut = (n) => ({ author: n.author, text: n.text, ...(n.replies?.length ? { replies: n.replies.map((r) => ({ author: r.author, text: r.text })) } : {}) });
+/* The notes a page sent for a block: [{ author, text, replies: [{ author, text }] }], each text on one line in the file. */
+function notesIn(notes) {
+  const str = (x, most, what) => { if (typeof x !== 'string' || !x.trim() || x.length > most) throw new Error(`a note's ${what} is a text of 1 to ${most} characters`); return x.trim(); };
+  if (!Array.isArray(notes) || notes.length > 200) throw new Error('the notes of a block are a list (200 at most)');
+  return notes.map((n) => {
+    const replies = n?.replies ?? [];
+    if (!Array.isArray(replies) || replies.length > 200) throw new Error("a note's replies are a list (200 at most)");
+    return { author: str(n?.author, 200, 'author'), text: str(n?.text, 4000, 'text'), replies: replies.map((r) => ({ author: str(r?.author, 200, 'author'), text: str(r?.text, 4000, 'text') })) };
+  });
+}
+// a block's notes now: the ones it had written after it (at the end of the file) stay there
+function notesNow(given, old) {
+  const was = new Set((old ?? []).filter((n) => n.after).map((n) => JSON.stringify([n.author, n.text])));
+  return given.map((n) => { if (was.has(JSON.stringify([n.author, n.text]))) Object.defineProperty(n, 'after', { value: true }); return n; });
 }
 
 /** AN HTML PAGE SHOWN AS IT IS, ITS BLOCKS EDITED IN IT (03-12): a copy of the text with « data-folio="i" » in the
@@ -131,7 +149,8 @@ function checked(list, blocks, format, opts) {
     seen.add(i); return i;
   };
   const out = list.map((item) => {
-    if (item?.keep !== undefined) return { keep: index(item.keep, 'keep') };
+    const notes = item?.notes === undefined ? undefined : format === 'md' ? notesIn(item.notes) : (() => { throw new Error('notes are written only in a Markdown file'); })();
+    if (item?.keep !== undefined) return { keep: index(item.keep, 'keep'), notes };
     if (item?.type === 'raw') throw new Error('a raw block is kept as it is: it cannot be made or changed from a page (edit it as text)');
     // a page's headings are of level 2 to 4: a level 1 is refused, never moved in silence
     if (format === 'json' && item?.type === 'header' && Number(item.data?.level) === 1) throw new Error("a page's headings are of level 2, 3 or 4 (not 1)");
@@ -139,7 +158,7 @@ function checked(list, blocks, format, opts) {
     const level = format === 'html' && item?.type === 'header' && [1, 2, 3, 4, 5, 6].includes(Number(item.data?.level)) ? Number(item.data.level) : null;
     const [b] = fresh(level ? { ...item, data: { ...item.data, level: 2 } } : item, { spans: format === 'html' });
     if (level) b.data.level = level;
-    return { block: b, from: item.from === undefined ? null : index(item.from, 'from') };
+    return { block: b, from: item.from === undefined ? null : index(item.from, 'from'), notes };
   });
   if (opts.root && opts.path) checkImages(opts.root, opts.path, out.filter((x) => x.block).map((x) => x.block));
   return out;
@@ -154,7 +173,11 @@ export function applyBlocks(text, format, list, version, opts = {}) {
   const items = checked(list, blocks, format, opts);
   if (format === 'md') {
     const old = r.doc.blocks;
-    r.doc.blocks = items.map((x) => (x.keep !== undefined ? old[x.keep] : { ...x.block, notes: x.from == null ? [] : old[x.from].notes }));
+    r.doc.blocks = items.map((x) => {
+      if (x.keep !== undefined) { const b = old[x.keep]; if (x.notes) b.notes = notesNow(x.notes, b.notes); return b; }
+      const was = x.from == null ? [] : old[x.from].notes;
+      return { ...x.block, notes: x.notes ? notesNow(x.notes, was) : was };
+    });
     return textOf(r.doc).text;
   }
   if (format === 'json') {
