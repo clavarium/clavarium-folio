@@ -21,6 +21,14 @@ const ATTRS = { img: ['src', 'alt', 'title'], ol: ['start'] };
 const KEPT_ATTRS = words('class id style lang dir title');
 // and the boxes a page is built of (a slide, a column, a card): read inside, the box itself kept as it was
 const CONTAINERS = words('section div article main header footer aside');
+// EVERY ELEMENT OF TEXT (08-12, the owner: « a span, a table cell… I cannot change them »): on a page, an element Folio
+// has no block for -- a span, a div, a label, a cell of a table it does not read whole -- whose content is text with
+// the marks a page holds (bold, italic, a link, a coloured word) is edited as a paragraph, its own tags written back as
+// they were. Never these: what is not text, or runs, or is a form's.
+const NOT_TEXT = words('svg math canvas iframe video audio object embed template pre code button select option textarea form input noscript picture map head title');
+// and the structures entered on a page when Folio cannot read them whole (a table with merged cells, a list with
+// classes): their parts are then edited one by one, the structure's own tags kept in their place
+const STRUCTURES = words('table thead tbody tfoot tr ul ol dl figure nav');
 
 // The end of a tag that starts at i (after its « > », a « > » inside quotes skipped): linear, never a backtracking
 // pattern on a hostile tag. -1 when it never closes, or a blank line comes first (outside quotes): a file full of
@@ -65,9 +73,20 @@ function typed(src, keep = false) {
   const open = src.slice(0, tagEnd(src, 0)); const tag = readTag(open); if (!tag) return null;
   const { name, attrs } = tag;
   const extra = [...attrs.keys()].filter((k) => !(ATTRS[name] ?? []).includes(k));
-  if (extra.length && (!keep || name === 'img' || extra.some((k) => !KEPT_ATTRS.has(k)))) return null;
-  const b = typedBlock(src, open, name, attrs, keep);
-  return b && extra.length ? Object.assign(b, { open }) : b;
+  const b = extra.length && (!keep || name === 'img' || extra.some((k) => !KEPT_ATTRS.has(k))) ? null : typedBlock(src, open, name, attrs, keep);
+  if (b) return extra.length ? Object.assign(b, { open }) : b;
+  return keep ? leaf(src, open, name, attrs) : null;
+}
+// An element of text on a page (EVERY ELEMENT OF TEXT, above): a paragraph whose own tags are kept (`open`, `leaf`).
+function leaf(src, open, name, attrs) {
+  if (VOID.has(name) || RAW_TEXT.has(name) || NOT_TEXT.has(name) || STRUCTURES.has(name) || /^h[1-6]$/.test(name)) return null;
+  if ([...attrs.keys()].some((k) => k.startsWith('on') || k === 'contenteditable')) return null;
+  const close = new RegExp(`</${name}\\s*>$`, 'i'); if (!close.test(src)) return null;
+  const inner = src.slice(open.length).replace(close, '');
+  if (!inner.trim() || !inlineOnly(inner, true)) return null;
+  const lost = new Set(); const b = cleanBlock({ type: 'paragraph', data: { text: htmlToInline(inner, lost, { breaks: true, spans: true }) } });
+  if (!b || lost.size || overLimit(b)) return null;
+  return Object.assign(b, { open, leaf: name });
 }
 function typedBlock(src, open, name, attrs, keep = false) {
   const inner = VOID.has(name) ? '' : src.slice(open.length).replace(new RegExp(`</${name}\\s*>$`, 'i'), '');
@@ -135,6 +154,8 @@ export function htmlPieces(text, opts = {}) {
           const paired = pairs(name).get(i);
           z = paired !== undefined && paired <= to ? paired : blankOrEnd(i); // never closed: raw, up to the next blank line
           if (opts.edit && paired !== undefined && paired <= to && CONTAINERS.has(name) && depth < 12 && readTag(s.slice(i, e))) box = { inner: e, close: s.lastIndexOf('<', paired - 1) };
+          /* a structure Folio cannot read whole: its parts, the structure kept (not a box: never copied or moved) */
+          else if (opts.edit && paired !== undefined && paired <= to && STRUCTURES.has(name) && depth < 12 && readTag(s.slice(i, e)) && !typed(s.slice(i, paired), true)) box = { inner: e, close: s.lastIndexOf('<', paired - 1), part: true };
         }
       } else if (s[i] === '<' && /[!?/]/.test(s[i + 1] ?? '')) { const e = tagEnd(s, i); z = e < 0 || e > to ? blankOrEnd(i) : e; }
       else { const m = /\n[^\S\n]*(?:\n|<)/g; m.lastIndex = i; const r = m.exec(s); z = r && r.index < to ? r.index : to; } // text outside any tag
@@ -142,7 +163,7 @@ export function htmlPieces(text, opts = {}) {
       // a box holding at least one block: its blocks, the box's tags between them
       if (box && box.close > box.inner) {
         const inside = scan(box.inner, box.close, depth + 1);
-        if (inside.some((p) => p.block.type !== 'raw')) { pieces.push(...inside); boxes.push({ start: i, end: z }); nested = true; i = z; continue; }
+        if (inside.some((p) => p.block.type !== 'raw')) { pieces.push(...inside); if (!box.part) boxes.push({ start: i, end: z }); nested = true; i = z; continue; }
       }
       const src = s.slice(i, z);
       pieces.push({ start: i, end: z, block: (s[i] === '<' && typed(src, Boolean(opts.edit))) || { type: 'raw', data: { md: src } } });

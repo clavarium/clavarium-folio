@@ -272,3 +272,29 @@ test('edit: notes of a LaTeX or HTML file are comment lines before their block; 
   assert.deepEqual(back.map((b) => b.notes?.[0]?.text ?? null), [null, null, null, 'a'], out);
   assert.throws(() => applyBlocks('{"blocks":[{"type":"paragraph","data":{"text":"a"}}]}', 'json', [{ keep: 0, notes: [] }], versionOf('{"blocks":[{"type":"paragraph","data":{"text":"a"}}]}')), /beside/);
 });
+
+test('a page: every element of text is edited -- a span, a div, a cell of a table it cannot read whole -- its own tags written back as they were; nothing else moves (08-12)', () => {
+  const page = '<!doctype html>\n<html><body>\n<div class="card">\n<span class="tag" data-x="1">Nouveau</span>\n<div class="price">12 <b>€</b></div>\n</div>\n<table class="t">\n<tr><td colspan="2" class="w">Total</td></tr>\n<tr><td>A</td><td style="color:red">B</td></tr>\n</table>\n<button onclick="go()">Go</button>\n<svg><text>x</text></svg>\n</body></html>\n';
+  const { blocks, version } = blocksOf(page, 'html');
+  const texts = blocks.filter((b) => b.type === 'paragraph').map((b) => b.data.text);
+  assert.deepEqual(texts, ['Nouveau', '12 **€**', 'Total', 'A', 'B'], 'a span, a div of text, each cell (bold as Folio writes it)');
+  assert.ok(!texts.some((x) => /Go|x/.test(x)), 'never a button, never an svg');
+  /* the view marks them: a page can make them editable */
+  assert.equal((viewOf(page).html.match(/data-folio="/g) ?? []).length, blocks.filter((b) => b.type !== 'raw').length);
+  /* each changed: its own tag kept, every other byte as it was */
+  const change = (from, to) => blocks.map((b, i) => (b.type === 'paragraph' && b.data.text === from ? { type: 'paragraph', data: { text: to }, from: i } : { keep: i }));
+  let out = applyBlocks(page, 'html', change('Nouveau', 'Neuf'), version);
+  assert.equal(out, page.replace('>Nouveau<', '>Neuf<'));
+  out = applyBlocks(page, 'html', change('Total', 'Somme *HT*'), version);
+  assert.equal(out, page.replace('>Total<', '>Somme <em>HT</em><'));
+  out = applyBlocks(page, 'html', change('B', 'Bé'), version);
+  assert.equal(out, page.replace('red">B<', 'red">Bé<'));
+  /* nothing changed: the page byte for byte */
+  assert.equal(applyBlocks(page, 'html', blocks.map((_, i) => ({ keep: i })), version), page);
+});
+
+test('a page: a table read whole stays one table; an element with a handler or no text is never edited (08-12)', () => {
+  const page = '<table><tr><th>a</th></tr><tr><td>b</td></tr></table>\n<span onclick="x()">no</span>\n<span class="e"></span>\n';
+  const { blocks } = blocksOf(page, 'html');
+  assert.deepEqual(blocks.map((b) => b.type), ['table', 'raw', 'raw']);
+});

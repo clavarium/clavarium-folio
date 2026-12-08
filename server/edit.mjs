@@ -228,6 +228,9 @@ export function applyBlocks(text, format, list, version, opts = {}) {
   const render = format === 'tex' ? (b) => blockToLatex(b) : (b, from) => {
     const html = blockToHtml(b, { spans: true }); const open = from == null ? null : pieces[from].block.open;
     if (!open || pieces[from].block.type !== b.type) return html;
+    /* an element of text (a span, a cell…: html.mjs leaf): its own tags around the new text */
+    const leafName = pieces[from].block.leaf;
+    if (leafName && b.type === 'paragraph') return `${open}${html.replace(/^<p>/, '').replace(/<\/p>$/, '')}</${leafName}>`;
     const was = /^<([a-zA-Z0-9]+)/.exec(open)[1].toLowerCase(); const now = /^<([a-zA-Z0-9]+)[^>]*>/.exec(html);
     return now && now[1].toLowerCase() === was ? open + html.slice(now[0].length) : html;
   };
